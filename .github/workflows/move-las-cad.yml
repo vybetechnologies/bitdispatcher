@@ -1,6 +1,9 @@
 name: Transfer LAS CAD to LAS account
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/las-branding]
+    paths: ['.github/workflows/move-las-cad.yml']
 permissions:
   contents: read
 concurrency:
