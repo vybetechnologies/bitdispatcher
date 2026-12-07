@@ -71,7 +71,7 @@ internal sealed class TerminalWindow : Window
     if(window.top===window && location.origin==='https://cad.lakesareasecurity.com' && (location.pathname==='/'||location.pathname==='/index.html')){
      const waiting=new Map();let seq=0;
      window.chrome.webview.addEventListener('message',e=>{const r=e.data;if(!r||!waiting.has(r.id))return;const p=waiting.get(r.id);waiting.delete(r.id);clearTimeout(p.timer);r.error?p.reject(new Error(r.error)):p.resolve(r.value);});
-     window.lasDesktop={version:'1.0.9',call:(op,key,value)=>new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{waiting.delete(id);reject(new Error('Windows storage did not respond. Keep this work open and retry.'));},op==='downloadMap'?900000:120000);waiting.set(id,{resolve,reject,timer});window.chrome.webview.postMessage({id,op,key,value});})};
+     window.lasDesktop={version:'1.1.0',call:(op,key,value)=>new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{waiting.delete(id);reject(new Error('Windows storage did not respond. Keep this work open and retry.'));},op==='downloadMap'?900000:120000);waiting.set(id,{resolve,reject,timer});window.chrome.webview.postMessage({id,op,key,value});})};
     }
     """);
    core.Navigate(AppPaths.Origin+"/#/mdt");
@@ -139,11 +139,28 @@ internal sealed class TerminalWindow : Window
     case "cacheFile":if(!IsAttachment(new Uri(AppPaths.Origin+key).AbsolutePath))throw new InvalidOperationException("Not a supported attachment.");value=await Attachment(new Uri(AppPaths.Origin+key),true)!=null;break;
     case "map":value=await maps.Request(key,message.TryGetProperty("value",out var body)?body.GetRawText():null);break;
     case "downloadMap":await DownloadMap();value=File.Exists(MapHost.MapPath);break;
+    case "printCitation":await PrintCitation(key);break;
     case "clearCookies":terminal.CoreWebView2.CookieManager.DeleteAllCookies();break;
     default:throw new InvalidOperationException("Unsupported Windows MDT operation.");
    }
    terminal.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{id,value}));
   }catch(Exception ex){terminal.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{id,error=ex.Message}));}
+ }
+ internal static bool CitationNumber(string value)=>System.Text.RegularExpressions.Regex.IsMatch(value,"^LAS-[0-9]{4}-[0-9]{6,12}$");
+ private async Task PrintCitation(string number)
+ {
+  if(!CitationNumber(number))throw new InvalidOperationException("Invalid citation number.");
+  var target=AppPaths.Origin+"/api/citations/"+number+"/print";
+  var view=new WebView2();var window=new Window{Title="LAS citation "+number,Owner=this,Width=900,Height=950};
+  var layout=new DockPanel();var print=new Button{Content="Print / Save PDF",IsEnabled=false,Margin=new Thickness(8),Padding=new Thickness(16,8,16,8)};DockPanel.SetDock(print,Dock.Top);layout.Children.Add(print);layout.Children.Add(view);window.Content=layout;
+  window.Closed+=(_,_)=>view.Dispose();window.Show();
+  await view.EnsureCoreWebView2Async(terminal.CoreWebView2.Environment);
+  view.CoreWebView2.Settings.AreDevToolsEnabled=false;view.CoreWebView2.Settings.AreDefaultContextMenusEnabled=false;
+  view.CoreWebView2.NavigationStarting+=(_,e)=>{if(e.Uri!=target)e.Cancel=true;};
+  view.CoreWebView2.NewWindowRequested+=(_,e)=>e.Handled=true;
+  view.CoreWebView2.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
+  view.CoreWebView2.NavigationCompleted+=(_,e)=>print.IsEnabled=e.IsSuccess&&e.HttpStatusCode==200;
+  print.Click+=(_,_)=>view.CoreWebView2.ShowPrintUI();view.Source=new Uri(target);
  }
  private sealed record SavedAttachment(string Type,string Data);
  private static bool IsAttachment(string path)=>System.Text.RegularExpressions.Regex.IsMatch(path,"^/api/(incidents/[A-Za-z0-9_-]+/files|comms/files)/[A-Za-z0-9_-]+$");

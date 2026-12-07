@@ -1,3 +1,4 @@
+import Citations from '../citations/Citations'
 import DesktopDownload from '../DesktopDownload'
 import LasAgency from './LasAgency'
 import LasRecords from './LasRecords'
@@ -74,6 +75,7 @@ const TONE: Record<Tone, { tile: string; text: string }> = {
 const GROUPS: Group[] = [
   { id: 'start', label: 'Getting started', icon: Rocket, tone: 'emerald', pages: [
     { to: 'las', label: 'Lakes Area Security', icon: Building2, admin: true },
+    { to: 'citations', label: 'Electronic citations', icon: ScrollText, admin: true },
     { to: 'las-records', label: 'Persons & vehicles', icon: Database, admin: true },
     { to: 'las-public-calls', label: 'Public calls feed', icon: Megaphone, admin: true },
     { to: 'setup', label: 'Setup checklist', icon: ListTodo, admin: true },
@@ -155,6 +157,7 @@ export default function Admin() {
             {[...UNAVAILABLE_ADMIN].map(path => <Route key={path} path={path} element={<p>This government or multi-agency workspace is unavailable in the LAS private-security configuration.</p>} />)}
             <Route index element={<Navigate to={'/admin/' + pages[0].to} replace />} />
             <Route path="las" element={<LasAgency />} />
+            <Route path="citations" element={<Citations configure/>} />
             <Route path="las-public-calls" element={<LasPublicCalls />} />
             <Route path="las-records" element={<LasRecords />} />
             <Route path="setup" element={<Setup />} />

@@ -1,3 +1,4 @@
+import {ViolationHistory} from '../citations/Citations'
 import PersonRelationships from './PersonRelationships'
 import type {PersonRelationship} from './PersonRelationships'
 import RegisteredOwnerPicker from './RegisteredOwnerPicker'
@@ -40,6 +41,7 @@ export default function LasRecords(){
    {!editing.id&&<button type="button" className="btn" onClick={()=>setEditing({...empty(),kind:'vehicle'})}>Create a vehicle instead</button>}
    <div className="grid gap-3 sm:grid-cols-3">{field('source','Record source')}{field('externalId','Source record ID (optional)')}{field('agency','Agency code (blank = company-wide)')}</div>
    <div className="flex gap-3 text-sm">{(['restricted','archived'] as const).map(k=><label key={k}><input type="checkbox" checked={!!editing[k]} onChange={e=>setEditing({...editing,[k]:e.target.checked})}/> {k==='restricted'?'Restricted — exclude from MDT':'Archived — exclude from MDT'}</label>)}</div>
+   {editing.id&&<ViolationHistory personId={editing.id}/>}
    {!!editing.incidents?.length&&<p className="text-xs text-amber-200">Connected incidents: {editing.incidents.map(r=>`${r.incident} (${r.role})`).join(' · ')}</p>}
    {editing.flags?.map(f=><div key={f.id} role="alert" className="rounded border border-rose-700 bg-rose-950/30 p-3 text-sm"><b>Core safety flag · {f.title}</b><p>{f.warning}</p><p>{f.instruction}</p><span className="text-xs">{f.id} · {f.state}</span></div>)}
    <fieldset disabled={busy}><PersonRelationships key={editing.id||'new-person-links'} value={editing.relationships} onChange={relationships=>setEditing({...editing,relationships})}/><PersonForm key={editing.id||'new-person'} recordMode value={{...(editing.person||{id:'',role:'subject',name:editing.name,aliases:editing.aliases,dob:editing.dob,sex:editing.sex,notes:editing.description}),id:editing.id||''}} roles={codes?.personRoles||['caller','victim','suspect','witness','complainant','subject','patient','other']} codes={codes} onCancel={()=>setEditing(null)} onSave={p=>persist({...editing,person:p,name:p.name,aliases:p.aliases,dob:p.dob,sex:p.sex,safetyConcern:p.safety})}/></fieldset>

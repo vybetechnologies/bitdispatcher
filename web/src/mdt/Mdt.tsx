@@ -1,3 +1,4 @@
+import Citations from '../citations/Citations'
 import {RecordDetailsDisplay} from '../records/RecordDetails'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IncidentFiles from '../Files'
@@ -10,7 +11,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, errText } from '../api'
 import { isWindowsMdt, desktopState } from '../desktop'
 import { signOut, useStore } from '../store'
-import { Logo, StatusChip } from '../ui'
+import { Modal, Logo, StatusChip } from '../ui'
 import ModuleSwitcher from '../ModuleSwitcher'
 import './mdt.css'
 import PremiseBox from '../console/PremiseBox'
@@ -72,6 +73,7 @@ export default function Mdt() {
   const now = useNow()
   useEffect(()=>{document.body.classList.add('mdt-active');return()=>document.body.classList.remove('mdt-active')},[])
   const nav = useNavigate()
+  const [citationsOpen,setCitationsOpen]=useState(false)
   const [crewOpen, setCrewOpen] = useState(false)
   const [lookupOpen, setLookupOpen] = useState(false)
   const [reportsOpen,setReportsOpen]=useState(false)
@@ -188,7 +190,7 @@ export default function Mdt() {
         <MdtVoice m={m} messages={voiceMessages} weather={weatherAlerts} lookupCaution={lookupCaution} fbiCaution={fbiCaution} connected={isWindowsMdt()||!err && stream === 'live'} />
         <button className="btn" onClick={()=>setLookupOpen(true)}><Search size={15} aria-hidden/> Persons &amp; vehicles</button>
         {(m.roster?.length ?? 0)>0&&<button className="btn" onClick={()=>setCrewOpen(true)}><HardHat size={15} aria-hidden/> Crew{u!.crew?.length ? ` (${u!.crew.length})` : ''}</button>}
-        <button className="mdt-reports-link" onClick={()=>setReportsOpen(true)} aria-expanded={reportsOpen}>My reports</button>
+        <button className="mdt-reports-link" onClick={()=>setReportsOpen(true)} aria-expanded={reportsOpen}>My reports</button><button className="btn" onClick={()=>setCitationsOpen(true)}>Citations</button>
         {!isWindowsMdt()&&me?.role!=='field'&&<Link to="/admin" className="mdt-reports-link">Administration</Link>}
         <DesktopDownload compact/>
         <time className="mdt-clock">{new Date(now).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time>
@@ -200,7 +202,8 @@ export default function Mdt() {
       )}
       {lookupOpen&&<RecordSearch onClose={()=>setLookupOpen(false)} onCaution={text=>setLookupCaution(text?{id:++lookupRun.current,text}:null)} onFbiCaution={text=>setFbiCaution(text?{id:++lookupRun.current,text}:null)}/>}
       {reportsOpen&&<MdtReports onClose={()=>setReportsOpen(false)}/>}
-      <main className="mdt-deck">
+      {citationsOpen&&<Modal open onClose={()=>setCitationsOpen(false)} title="Electronic citations" wide><Citations onClose={()=>setCitationsOpen(false)}/></Modal>}
+  <main className="mdt-deck">
         <aside className="mdt-left" aria-label="Your unit and status">
           <section className="mdt-card mdt-unit-card">
             <h2 className="mdt-card-title">Your unit</h2>

@@ -86,7 +86,7 @@ func (s *Server) personProfileRoutes() {
 				return
 			}
 			saved := st.LASRecords[q.Record]
-			hit = &mdtLookupHit{Record: profile.Record, Name: profile.Name, DOB: profile.DOB, Person: profile.Person, Flags: profile.Flags, Seen: saved.Updated, Source: lasLookupSource(saved), Safety: saved.Safety || len(profile.Flags) > 0, Associates: s.personAssociates(st, q.Record, own.Agency, a, now)}
+			hit = &mdtLookupHit{CitationHistory: citationHistory(st, q.Record, own.Agency), Record: profile.Record, Name: profile.Name, DOB: profile.DOB, Person: profile.Person, Flags: profile.Flags, Seen: saved.Updated, Source: lasLookupSource(saved), Safety: saved.Safety || len(profile.Flags) > 0, Associates: s.personAssociates(st, q.Record, own.Agency, a, now)}
 		})
 		s.Eng.Record(a, cad.EvSearched, map[string]any{"kind": "mdt-local-person-profile", "unit": unit, "record": q.Record, "purpose": q.Purpose, "found": hit != nil})
 		if hit == nil {

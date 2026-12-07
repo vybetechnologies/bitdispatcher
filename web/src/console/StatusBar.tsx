@@ -224,6 +224,7 @@ export default function StatusBar({ view, screen = 'full', onScreens, layout }: 
             {view.health.site} · {view.health.sites.filter((x) => x.ok).length}/{view.health.sites.length} sites
           </span>
         )}
+        <Link to="/citations/manage" className="btn btn-ghost px-1.5" aria-label="Electronic citations" title="Electronic citations"><Gavel size={14} aria-hidden /></Link>
         <Link to="/rms" className="btn btn-ghost px-1.5" aria-label="Incident reports" title="Incident reports (RMS)"><FileText size={14} aria-hidden /></Link>
         <Link to="/help?a=console" className="btn btn-ghost px-1.5" aria-label="Help: the manual" title="Help: the manual"><CircleHelp size={14} aria-hidden /></Link>
         <button

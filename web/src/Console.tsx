@@ -282,6 +282,7 @@ export default function Console({ screen = 'full' }: { screen?: ScreenKind }) {
             {selected && pick.length > 0 && <Item onSelect={() => { setPalette(false); dispatchPicked() }}>Dispatch {pick.join(' ')} to {selected}</Item>}
             <Item onSelect={() => { setPalette(false); cmd.current?.focus() }}>Command line <span className="kbd ml-auto">/</span></Item>
             <Item onSelect={() => nav('/rms')}>Incident reports (RMS)</Item>
+            <Item onSelect={() => nav('/citations/manage')}>Electronic citations</Item>
             <Item onSelect={() => { setPalette(false); setScreens(true) }}>Screens: spread this position over monitors <span className="kbd ml-auto">Ctrl+Shift+S</span></Item>
             {can.supervise(me) && <Item onSelect={() => nav('/board')}>Supervisor board</Item>}
             {can.dispatch(me) && <Item onSelect={() => { setPalette(false); api.get<Meta>('/rms/meta').then((m) => { setRmsMeta(m); setNcic(true) }) }}>NCIC inquiry <span className="kbd ml-auto">F9</span></Item>}

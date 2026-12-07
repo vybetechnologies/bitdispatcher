@@ -1,3 +1,5 @@
+import Citations from './citations/Citations'
+import CitationPortal from './citations/Portal'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Toaster } from 'sonner'
@@ -71,7 +73,8 @@ function Home() {
   return <Console key="full" />
 }
 
-export default function App() {
+export default function App(){if(!isWindowsMdt()&&(window.location.hostname==='citations.lakesareasecurity.com'||window.location.hash.split('?')[0]==='#/citations'))return <CitationPortal/>;return <PrivateApp/>}
+function PrivateApp() {
   const me = useStore((s) => s.me)
   const checked = useStore((s) => s.meChecked)
   useEffect(() => {
@@ -103,12 +106,14 @@ export default function App() {
         <Routes>
           <Route path="/rms" element={<Rms />} />
           <Route path="/rms/:number" element={<Rms />} />
+          <Route path="/citations/manage" element={<Citations/>}/>
           <Route path="/help" element={<Help />} />
           <Route path="*" element={<Mdt />} />
         </Routes>
       ) : me ? (
         <Routes>
           <Route path="/mdt" element={<Mdt />} />
+          <Route path="/citations/manage" element={<Citations/>}/>
           <Route path="/help" element={<Help />} />
           <Route path="/rms" element={<Rms />} />
           <Route path="/rms/:number" element={<Rms />} />

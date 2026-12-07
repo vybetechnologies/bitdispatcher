@@ -57,6 +57,9 @@ type Integrations struct {
 
 // Server is the API.
 type Server struct {
+	citationRates  map[string]citationRate
+	citationMu     sync.Mutex
+	citationHTTP   *http.Client
 	fbiMu          sync.Mutex
 	fbiHTTP        *http.Client
 	fbiCache       map[string]fbiSearchResult
@@ -294,6 +297,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Strict-Transport-Security", "max-age=31536000")
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "+
 		"media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	if s.LAS && strings.EqualFold(strings.Split(r.Host, ":")[0], "citations.lakesareasecurity.com") && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/public/citations/") {
+		fail(w, 404, "not found")
+		return
+	}
 	if t := s.trainingFor(r); t != nil {
 		t.ServeHTTP(w, r)
 		return

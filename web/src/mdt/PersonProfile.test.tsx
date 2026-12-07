@@ -1,7 +1,8 @@
-import {afterEach,expect,it,vi} from 'vitest'
+import {beforeEach,afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import PersonProfile from './PersonProfile'
 import {api} from '../api'
+beforeEach(()=>{vi.spyOn(api,'get').mockResolvedValue({items:[]})})
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 it('follows associates across multiple profiles and handles a cycle with a bounded path',async()=>{
  const graph:Record<string,unknown>={A:{record:'A',name:'Alpha',seen:'',person:{employer:{name:'Test Company'}},associates:[{record:'B',name:'Beta',type:'parent'}]},B:{record:'B',name:'Beta',seen:'',associates:[{record:'C',name:'Gamma',type:'friend'}]},C:{record:'C',name:'Gamma',seen:'',associates:[{record:'A',name:'Alpha',type:'associate'}]}}

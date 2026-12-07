@@ -50,31 +50,32 @@ func (s *Server) mdtRegisteredOwner(st *cad.State, id, agency string, a cad.Acto
 }
 
 type mdtLookupHit struct {
-	Associates      []personAssociate   `json:"associates,omitempty"`
-	RegisteredOwner *mdtRegisteredOwner `json:"registeredOwner,omitempty"`
-	Cautions        []cad.RecordCaution `json:"cautions,omitempty"`
-	Ownership       string              `json:"ownership,omitempty"`
-	OwnerName       string              `json:"ownerName,omitempty"`
-	Flags           []*cad.Flag         `json:"flags,omitempty"`
-	Person          *cad.Person         `json:"person,omitempty"`
-	Incidents       []cad.PersonRef     `json:"incidents,omitempty"`
-	Source          string              `json:"source,omitempty"`
-	Record          string              `json:"record"`
-	Incident        string              `json:"incident"`
-	Seen            time.Time           `json:"seen"`
-	Name            string              `json:"name,omitempty"`
-	DOB             string              `json:"dob,omitempty"`
-	Sex             string              `json:"sex,omitempty"`
-	Description     string              `json:"description,omitempty"`
-	Safety          bool                `json:"safetyConcern,omitempty"`
-	Plate           string              `json:"plate,omitempty"`
-	State           string              `json:"state,omitempty"`
-	VIN             string              `json:"vin,omitempty"`
-	Year            string              `json:"year,omitempty"`
-	Make            string              `json:"make,omitempty"`
-	Model           string              `json:"model,omitempty"`
-	Color           string              `json:"color,omitempty"`
-	Body            string              `json:"body,omitempty"`
+	CitationHistory []citationHistoryEntry `json:"citationHistory"`
+	Associates      []personAssociate      `json:"associates,omitempty"`
+	RegisteredOwner *mdtRegisteredOwner    `json:"registeredOwner,omitempty"`
+	Cautions        []cad.RecordCaution    `json:"cautions,omitempty"`
+	Ownership       string                 `json:"ownership,omitempty"`
+	OwnerName       string                 `json:"ownerName,omitempty"`
+	Flags           []*cad.Flag            `json:"flags,omitempty"`
+	Person          *cad.Person            `json:"person,omitempty"`
+	Incidents       []cad.PersonRef        `json:"incidents,omitempty"`
+	Source          string                 `json:"source,omitempty"`
+	Record          string                 `json:"record"`
+	Incident        string                 `json:"incident"`
+	Seen            time.Time              `json:"seen"`
+	Name            string                 `json:"name,omitempty"`
+	DOB             string                 `json:"dob,omitempty"`
+	Sex             string                 `json:"sex,omitempty"`
+	Description     string                 `json:"description,omitempty"`
+	Safety          bool                   `json:"safetyConcern,omitempty"`
+	Plate           string                 `json:"plate,omitempty"`
+	State           string                 `json:"state,omitempty"`
+	VIN             string                 `json:"vin,omitempty"`
+	Year            string                 `json:"year,omitempty"`
+	Make            string                 `json:"make,omitempty"`
+	Model           string                 `json:"model,omitempty"`
+	Color           string                 `json:"color,omitempty"`
+	Body            string                 `json:"body,omitempty"`
 }
 
 func lookupID(value string) string {
