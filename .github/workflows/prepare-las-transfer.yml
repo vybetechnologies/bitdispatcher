@@ -1,0 +1,26 @@
+name: Back up and prepare LAS account transfer
+on:
+  push:
+    branches: [codex/las-branding]
+    paths: ['.github/workflows/prepare-las-transfer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: las-cad-production
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Back up existing CAD persistent volume
+        run: |
+          flyctl volumes snapshots create vol_rnzqolegm7ewkz8r --app las-cad
+          flyctl volumes snapshots list vol_rnzqolegm7ewkz8r --app las-cad
+      - name: Enable transfer through the working LAS identity
+        run: flyctl orgs invite mason-peterson-258 mason.peterson@lakesareasecurity.com
