@@ -87,6 +87,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          # Keep the update channel on a release whose API is already deployed.
+          $docker = Get-Content Dockerfile -Raw
+          if ($docker -notmatch 'main.version=([^"\s]+)') { throw "Backend release version is missing" }
+          $requiredBackend = $Matches[1]
+          $backend = Invoke-RestMethod 'https://cad.lakesareasecurity.com/api/version'
+          if ($backend.version -ne $requiredBackend) {
+            throw "Windows build passed, but publishing is waiting for backend $requiredBackend (live: $($backend.version)). The installer remains available as a build artifact."
+          }
           $notes = @"
           Lakes Area Security MDT for Windows 10/11 x64.
           Independent installer with built-in updates, the shared MDT interface, protected offline records and sync outbox, and the recorded offline map/routing engine.
