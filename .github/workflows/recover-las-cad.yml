@@ -1,0 +1,45 @@
+name: Export encrypted LAS CAD recovery backup
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/las-branding]
+    paths: ['.github/workflows/recover-las-cad.yml']
+permissions:
+  contents: read
+concurrency:
+  group: las-cad-production
+  cancel-in-progress: false
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Inspect server and existing volume snapshots
+        run: |
+          flyctl status --app las-cad
+          flyctl volumes snapshots list vol_rnzqolegm7ewkz8r --app las-cad
+      - name: Install established backup encryption tool
+        run: sudo apt-get update -qq && sudo apt-get install -y age
+      - name: Export and encrypt the existing persistent data
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          flyctl ssh console --app las-cad --quiet --command 'tar -C /var/lib/bitdispatcher -czf - .' > "$RUNNER_TEMP/las-cad-backup.tar.gz"
+          gzip -t "$RUNNER_TEMP/las-cad-backup.tar.gz"
+          age -r age1w2z7a8s4u7z7eq6nhtajc4r8esw4csrgtvg8rehrkf0ht7c5f4vqs83d4h -o "$RUNNER_TEMP/las-cad-backup.tar.gz.age" "$RUNNER_TEMP/las-cad-backup.tar.gz"
+          rm "$RUNNER_TEMP/las-cad-backup.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum las-cad-backup.tar.gz.age > las-cad-backup.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LAS-CAD-encrypted-recovery
+          path: |
+            ${{ runner.temp }}/las-cad-backup.tar.gz.age
+            ${{ runner.temp }}/las-cad-backup.sha256
+          compression-level: 0
+          retention-days: 7
