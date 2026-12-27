@@ -1,0 +1,29 @@
+name: las-cad
+services:
+  cad:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      GOMEMLIMIT: 800MiB
+    volumes:
+      - /srv/las-cad/data:/var/lib/bitdispatcher
+    expose:
+      - "8080"
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - https_data:/data
+      - https_config:/config
+    depends_on:
+      - cad
+volumes:
+  https_data:
+  https_config:

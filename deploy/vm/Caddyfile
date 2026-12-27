@@ -1,0 +1,5 @@
+cad.lakesareasecurity.com, citations.lakesareasecurity.com {
+    reverse_proxy cad:8080 {
+        flush_interval -1
+    }
+}
