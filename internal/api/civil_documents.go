@@ -55,7 +55,7 @@ func (s *Server) civilProof(w http.ResponseWriter, r *http.Request, se *auth.Ses
 	var j cad.CivilJob
 	s.Eng.Read(func(st *cad.State) {
 		p := st.Civil.Jobs[r.PathValue("id")]
-		if p != nil && p.Status == "Served" && (se.Role != auth.Process || se.Username == p.Assigned) {
+		if p != nil && p.Status == "Served" && (strings.HasPrefix(r.URL.Path, "/api/civil/manage/") || se.Username == p.Assigned) {
 			j = *p
 			j.History = append([]cad.CivilAction{}, p.History...)
 		}

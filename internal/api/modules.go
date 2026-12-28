@@ -67,6 +67,7 @@ func (s *Server) modulesFor(se *auth.Session) []workspaceModule {
 	adminDuty := ""
 	if has(auth.DutyAdmin) {
 		adminDuty = auth.DutyAdmin
+		add("civil", "Civil Service", "/civil/jobs", auth.DutyAdmin)
 	} else if has(auth.DutySupervisor) {
 		adminDuty = auth.DutySupervisor
 	}

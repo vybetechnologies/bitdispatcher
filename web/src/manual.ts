@@ -16,7 +16,7 @@ export const parts: { title: string; intro: string; ids: string[] }[] = [
   { title: 'What 911 centres asked for', intro: 'Transcripts and translation, callers grouped and screened, crash data, drones, care for the people, training, quality review, outages and line attacks.',
     ids: ['transcript', 'translation', 'caller-location', 'location-link', 'grouping', 'nonemergency', 'admin-intake', 'crash', 'drones', 'admin-drones', 'radio-text', 'summary', 'care', 'breaks', 'training', 'exercises', 'quality', 'offline', 'continuity', 'overflow', 'tdos', 'hooks'] },
   { title: 'Fire ground, crews and the police desk', intro: 'Bigger fires, who is aboard each unit, roll calls, paging volunteers, tows, the schedule, the numbers to call, areas on the map, a unit\u2019s day, patient-care reports, papers to serve and alerts to the public.',
-    ids: ['alarms', 'admin-personnel', 'staffing', 'admin-qualifications', 'accountability', 'admin-paging', 'admin-tows', 'schedule', 'admin-directory', 'admin-geofences', 'admin-roads', 'admin-cameras', 'admin-alarms', 'unit-history', 'epcr', 'civil', 'admin-civil', 'papers', 'public-alerts', 'admin-publicalerts'] },
+    ids: ['alarms', 'admin-personnel', 'staffing', 'admin-qualifications', 'accountability', 'admin-paging', 'admin-tows', 'schedule', 'admin-directory', 'admin-geofences', 'admin-roads', 'admin-cameras', 'admin-alarms', 'unit-history', 'epcr', 'civil-jobs', 'civil', 'admin-civil', 'papers', 'public-alerts', 'admin-publicalerts'] },
   { title: 'Setting up', intro: 'Everything is set up on these screens; there is no configuration file to edit.',
     ids: ['las-agency', 'self-service', 'admin-setup', 'admin-golive', 'admin-support', 'admin-agencies', 'admin-operations', 'admin-units', 'admin-stations', 'admin-facilities', 'admin-calltypes', 'admin-plans', 'admin-map', 'admin-gis', 'admin-settings', 'admin-integrations', 'bitvoice', 'admin-users', 'admin-workstations', 'admin-sites', 'admin-continuity', 'admin-premises', 'admin-migrate', 'admin-guidance', 'admin-protocols', 'help'] },
 ]
@@ -1647,6 +1647,10 @@ Phoned-in alarms are typed on the alarm card ([Alarms](#alerts)).`,
 - The dispatch reason is the call type's NEMSIS code (Admin › Call types), or suggested from its name.
 
 > The record carries dispatch, times and the scene only; the crew completes the patient sections. It follows the NEMSIS 3.5.1 schema for those sections; tested against a stand-in, not a vendor's system.`,
+  },
+  {
+    id:'civil-jobs',title:'My service jobs',route:'/civil/jobs',keys:'owner administrator process server',
+    body:'Owners and administrators can select Civil Service in the module switcher to work their own assignments. Use Assignment desk to assign a job to your account. Choose My service jobs to accept and record attempts. You keep your administrator access and do not need a patrol unit.',
   },
   {
     id:'civil',title:'Civil Service',route:'/civil',keys:'civil process server attempts',

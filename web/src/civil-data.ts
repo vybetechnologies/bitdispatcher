@@ -50,6 +50,7 @@ export type Board = {
   jobs: Job[]
   shifts: Record<string, Shift>
   username: string
+  admin: boolean
   supervisor: boolean
   tiles: boolean
   attribution: string

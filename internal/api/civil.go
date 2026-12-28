@@ -13,7 +13,7 @@ import (
 func (s *Server) civilStaff() map[string]string {
 	out := map[string]string{}
 	for _, u := range s.Auth.List() {
-		if u.Role == auth.Process && !u.Disabled && !u.Demo {
+		if auth.AtLeast(u.Role, auth.Process) && !u.Disabled && !u.Demo {
 			out[u.Username] = u.Name
 		}
 	}
@@ -41,7 +41,7 @@ func (s *Server) civilRoutes() {
 		jobs := []*cad.CivilJob{}
 		shifts := map[string]*cad.CivilShift{}
 		staff := map[string]string{se.Username: se.Name}
-		manager := se.Role != auth.Process
+		manager := r.URL.Path == "/api/civil/manage"
 		if manager {
 			staff = s.civilStaff()
 		}
@@ -57,7 +57,7 @@ func (s *Server) civilRoutes() {
 					shifts[name] = v
 				}
 			}
-			body, _ = json.Marshal(map[string]any{"jobs": jobs, "shifts": shifts, "staff": staff, "username": se.Username, "tiles": s.Tiles != nil, "attribution": st.Settings.MapAttribution, "supervisor": auth.AtLeast(se.Role, auth.Supervisor)})
+			body, _ = json.Marshal(map[string]any{"jobs": jobs, "shifts": shifts, "staff": staff, "username": se.Username, "tiles": s.Tiles != nil, "attribution": st.Settings.MapAttribution, "admin": se.Role == auth.Admin, "supervisor": manager && auth.AtLeast(se.Role, auth.Supervisor)})
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -68,7 +68,7 @@ func (s *Server) civilRoutes() {
 		if !readJSON(w, r, &x) {
 			return
 		}
-		manager := se.Role != auth.Process
+		manager := r.URL.Path == "/api/civil/manage"
 		if manager {
 			if x.Kind != "Assign" && x.Kind != "Message" && !(auth.AtLeast(se.Role, auth.Supervisor) && (x.Kind == "Resolve" || x.Kind == "Certification" || x.Kind == "Milestone")) {
 				fail(w, 403, "unavailable")
@@ -121,7 +121,7 @@ func (s *Server) civilRoutes() {
 			case <-s.quit:
 				return
 			case <-tick.C:
-				if cur, ok := s.Auth.Session(sessionOf(r)); !ok || cur.Role != auth.Process || cur.Locked {
+				if cur, ok := s.Auth.Session(sessionOf(r)); !ok || !auth.AtLeast(cur.Role, auth.Process) || cur.Locked {
 					return
 				}
 				fmt.Fprint(w, ": ping\n\n")

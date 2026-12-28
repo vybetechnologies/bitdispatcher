@@ -334,6 +334,11 @@ export default function Civil({ manager = false }: { manager?: boolean }) {
           <h1 className="font-semibold">Civil Service</h1>
           <p className="text-xs text-slate-400">{manager ? 'Assignment desk' : b.staff[user] || user}</p>
         </div>
+        {b.admin && (
+          <a className="btn" href={manager ? './#/civil/jobs' : './#/admin/civil'}>
+            {manager ? 'My service jobs' : 'Assignment desk'}
+          </a>
+        )}
         {manager ? (
           <a className="btn" href="#/">
             Back to CAD

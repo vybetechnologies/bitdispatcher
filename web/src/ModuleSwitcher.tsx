@@ -12,6 +12,7 @@ import type { Session } from './types'
 export type WorkspaceModule = { id:string; label:string; path:string }
 export function activeModule(path:string,role?:string) {
  if(role==='field'&&!path.startsWith('/rms'))return 'mdt'
+ if(path==='/civil/jobs')return 'civil'
  if(path.startsWith('/mdt'))return 'mdt'
  if(path.startsWith('/admin'))return 'admin'
  if(path.startsWith('/rms')||path.startsWith('/records'))return 'rms'

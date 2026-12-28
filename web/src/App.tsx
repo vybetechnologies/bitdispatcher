@@ -148,6 +148,7 @@ function PrivateApp() {
           <Route path="/records" element={<Suspense fallback={<div className="grid h-full place-items-center text-sm text-slate-500">Loading records…</div>}><Records /></Suspense>} />
           <Route path="/records/:id" element={<Suspense fallback={<div className="grid h-full place-items-center text-sm text-slate-500">Loading records…</div>}><Records /></Suspense>} />
           <Route path="/admin/*" element={<Admin />} />
+          <Route path="/civil/jobs" element={me?.role==="admin"?<Suspense fallback={wait("Civil Service")}><Civil key="personal" /></Suspense>:<Navigate to="/" replace />} />
           <Route path="/civil" element={<Suspense fallback={wait("Civil Service")}><Civil manager /></Suspense>} />
           <Route path="/papers" element={<Suspense fallback={wait('the papers')}><Papers /></Suspense>} />
           <Route path="/station" element={<Suspense fallback={wait('the station screen')}><Station /></Suspense>} />

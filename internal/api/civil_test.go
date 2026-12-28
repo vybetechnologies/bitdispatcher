@@ -125,3 +125,42 @@ func TestCivilWorkspace(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestCivilAdministratorPersonalQueue(t *testing.T) {
+	ts, s, pw := newServer(t)
+	s.moduleRoutes()
+	admin := login(t, ts, "admin", pw["admin"])
+	dispatcher := login(t, ts, "d1", pw["d1"])
+	const jobs = "/api/civil/jobs"
+	const manage = "/api/civil/manage"
+	if code, _ := dispatcher.do("GET", jobs, nil, true); code != 403 {
+		t.Fatal(code)
+	}
+	if code, _ := dispatcher.do("POST", "/api/auth/module", map[string]string{"module": "civil"}, true); code != 403 {
+		t.Fatal(code)
+	}
+	if err := s.Auth.Save("server", "Server", auth.Process, auth.GeneratePassword(), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []string{"admin", "server"} {
+		d := &cad.CivilJob{Assigned: user, Subject: user + " recipient", Caption: "Fixture", Document: "Summons", Deadline: "2030-02-02", Home: "100 Test St"}
+		if code, b := admin.do("POST", manage, cad.CivilAction{Kind: "Assign", User: user, Key: "assignment-" + user, Details: d}, true); code >= 300 {
+			t.Fatal(code, string(b))
+		}
+	}
+	if code, b := admin.do("GET", jobs, nil, true); code != 200 || strings.Contains(string(b), "server recipient") || !strings.Contains(string(b), "admin recipient") {
+		t.Fatal(code, string(b))
+	}
+	for _, kind := range []string{"Accept", "Attempt"} {
+		x := cad.CivilAction{Key: "fixture-" + kind, Kind: kind, Job: "CS-00001", Revision: 1, Note: "Fixture", Result: "No answer"}
+		if code, b := admin.do("POST", jobs, x, true); code >= 300 {
+			t.Fatal(code, string(b))
+		}
+	}
+	if code, b := admin.do("GET", manage, nil, true); code != 200 || !strings.Contains(string(b), "server recipient") || !strings.Contains(string(b), "No answer") {
+		t.Fatal(code, string(b))
+	}
+	if code, _ := admin.do("GET", "/api/admin/users", nil, true); code != 200 {
+		t.Fatal(code)
+	}
+}

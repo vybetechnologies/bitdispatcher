@@ -35,7 +35,7 @@ var rank = map[string]int{Viewer: 1, Field: 1, Dispatcher: 2, Supervisor: 3, Adm
 // AtLeast reports whether role has at least the rights of want.
 func AtLeast(role, want string) bool {
 	if role == Process || want == Process {
-		return role == want
+		return role == want || role == Admin && want == Process
 	}
 	return rank[role] >= rank[want] && rank[role] > 0
 }

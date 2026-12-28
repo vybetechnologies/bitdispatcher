@@ -1,0 +1,1 @@
+import{c as t,j as o,C as m}from"./index-CwyHTFVB.js";import"./react-fh-erzDI.js";const e=localStorage.getItem("bd-theme");e&&(document.documentElement.dataset.theme=e);t.createRoot(document.getElementById("root")).render(o.jsx(m,{}));

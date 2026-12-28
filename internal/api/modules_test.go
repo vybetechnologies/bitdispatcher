@@ -21,7 +21,7 @@ func TestWorkspaceModulesSwitchBetweenGrantedDuties(t *testing.T) {
 	}
 	var list struct{ Modules []workspaceModule }
 	json.Unmarshal(body, &list)
-	if len(list.Modules) != 5 {
+	if len(list.Modules) != 6 {
 		t.Fatal("missing module grants", string(body))
 	}
 	if code, _ := admin.do("POST", "/api/auth/module", map[string]string{"module": "mdt"}, false); code != 403 {
@@ -42,6 +42,10 @@ func TestWorkspaceModulesSwitchBetweenGrantedDuties(t *testing.T) {
 	}
 	if code, _ := admin.do("GET", "/api/admin/users", nil, true); code != 403 {
 		t.Fatal("field work retained admin session rights", code)
+	}
+	code, body = admin.do("POST", "/api/auth/module", map[string]string{"module": "civil"}, true)
+	if err := json.Unmarshal(body, &result); err != nil || code != 200 || result.Path != "/civil/jobs" || result.Session.Role != auth.Admin || result.Session.Duty != auth.DutyAdmin {
+		t.Fatal(code, string(body))
 	}
 	code, body = admin.do("POST", "/api/auth/module", map[string]string{"module": "admin"}, true)
 	if code != 200 {
