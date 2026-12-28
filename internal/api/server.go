@@ -57,6 +57,7 @@ type Integrations struct {
 
 // Server is the API.
 type Server struct {
+	mailer         *lasMailer
 	citationRates  map[string]citationRate
 	citationMu     sync.Mutex
 	citationHTTP   *http.Client
@@ -219,6 +220,9 @@ func (s *Server) applyIntegrations() {
 
 // Close stops the integrations and closes the training boards.
 func (s *Server) Close() {
+	if s.mailer != nil {
+		s.mailer.stop()
+	}
 	if s.trainer != nil {
 		s.trainer.closeAll()
 	}
@@ -426,6 +430,7 @@ func personOf(se *auth.Session) string {
 func (s *Server) routes() {
 	m := s.mux
 	if s.LAS {
+		s.emailRoutes()
 		s.lasRoutes()
 	}
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
@@ -619,6 +624,9 @@ func (s *Server) signedIn(w http.ResponseWriter, se *auth.Session, extra map[str
 		data[k] = v
 	}
 	s.Eng.Record(actorOf(se), cad.EvSignIn, data)
+	if !se.Training {
+		s.accountNotice(se.Username, "New CAD sign-in")
+	}
 	s.sessionCookie(w, se.ID)
 	writeJSON(w, 200, se)
 }
@@ -1689,12 +1697,14 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, se *auth.Sess
 
 func (s *Server) saveUser(w http.ResponseWriter, r *http.Request, se *auth.Session, a cad.Actor) {
 	var b struct {
-		Name     string `json:"name"`
-		Role     string `json:"role"`
-		Password string `json:"password"`
-		Disabled bool   `json:"disabled"`
-		Generate bool   `json:"generate"`
-		Demo     *bool  `json:"demo"`
+		Name     string  `json:"name"`
+		Role     string  `json:"role"`
+		Password string  `json:"password"`
+		Disabled bool    `json:"disabled"`
+		Generate bool    `json:"generate"`
+		Email    *string `json:"email"`
+		Notify   *bool   `json:"notify"`
+		Demo     *bool   `json:"demo"`
 	}
 	if !readJSON(w, r, &b) {
 		return
@@ -1721,7 +1731,7 @@ func (s *Server) saveUser(w http.ResponseWriter, r *http.Request, se *auth.Sessi
 		}
 		demo = false
 	}
-	if err := s.Auth.Save(name, b.Name, b.Role, b.Password, b.Disabled); err != nil {
+	if err := s.Auth.SaveAccount(name, b.Name, b.Role, b.Password, b.Disabled, b.Email, b.Notify); err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
@@ -1732,6 +1742,7 @@ func (s *Server) saveUser(w http.ResponseWriter, r *http.Request, se *auth.Sessi
 		}
 		demo = true
 	}
+	s.accountNotice(name, "Your CAD account settings changed")
 	s.Eng.Record(a, cad.EvUserSaved, cad.UserInfo{Username: name, Name: b.Name, Role: b.Role, Disabled: b.Disabled, Demo: demo})
 	out := map[string]string{}
 	if b.Generate {

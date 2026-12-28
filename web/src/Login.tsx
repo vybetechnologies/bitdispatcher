@@ -9,6 +9,48 @@ import { Logo } from './ui'
 import { cx } from './util'
 import type { Duty, Need } from './types'
 
+function Recovery({initial,close}:{initial:string;close:()=>void}){
+  const [username,setUsername]=useState(initial)
+  const [stage,setStage]=useState<'request'|'reset'|'done'>('request')
+  const [code,setCode]=useState('')
+  const [password,setPassword]=useState('')
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  async function submit(e:React.FormEvent){
+    e.preventDefault()
+    if(busy)return
+    setBusy(true)
+    setError('')
+    try{
+      if(stage==='request'){
+        await api.post('/auth/forgot-password',{username})
+        setStage('reset')
+      }else{
+        await api.post('/auth/reset-password',{username,code,password})
+        setPassword('')
+        setCode('')
+        setStage('done')
+      }
+    }catch(err){setError(errText(err))}finally{setBusy(false)}
+  }
+  return <div className="grid h-full place-items-center overflow-y-auto p-6">
+    <form onSubmit={submit} className="panel w-full max-w-md space-y-4 rounded-xl p-6 shadow-2xl">
+      <h1 className="text-lg font-semibold">LAS CAD · Reset password</h1>
+      {stage==='done'?<p role="status">Password updated. Sign in with your new password.</p>:<>
+        <label className="label">Username<input className="input" required autoComplete="username" value={username} disabled={stage==='reset'} onChange={e=>setUsername(e.target.value)}/></label>
+        {stage==='reset'&&<>
+          <p className="text-sm text-slate-300">If the account has an email address, a code is on its way. It expires in 10 minutes. Contact your administrator if it doesn’t arrive.</p>
+          <label className="label">Email code<input className="input" required autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={e=>setCode(e.target.value)}/></label>
+          <label className="label">New password (12 or more characters)<input className="input" required minLength={12} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
+        </>}
+        {error&&<p role="alert" className="text-rose-300">{error}</p>}
+        <button className="btn btn-go w-full" disabled={busy}>{stage==='request'?'Email reset code':'Reset password'}</button>
+      </>}
+      <button type="button" className="btn w-full" onClick={close}>Back to sign in</button>
+    </form>
+  </div>
+}
+
 export const DUTY_NAMES: Record<Duty, string> = {
   calltaker: 'Call intake', police: 'Security dispatcher', fire: 'Fire (historical duty)', ems: 'EMS (historical duty)', dispatcher: 'Dispatcher',
   supervisor: 'Supervisor', admin: 'Administrator', records: 'Records', field: 'Security officer (MDT)', viewer: 'Viewer',
@@ -35,8 +77,7 @@ export default function Login() {
   const [need, setNeed] = useState<Need | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [training, setTraining] = useState(false)
-  const [exercise, setExercise] = useState('')
+  const [recover,setRecover]=useState(false)
   const [enrolOpen, setEnrolOpen] = useState(false)
   const [ws, setWs] = useState(localStorage.getItem('bd.ws.name') ?? '')
   const codeRef = useRef<HTMLInputElement>(null)
@@ -67,7 +108,7 @@ export default function Login() {
     setError('')
     localStorage.setItem('bd.demo.duty', demoDuty)
     try {
-      await api.post('/auth/demo', { console: webPosition(), training, duty: demoDuty })
+      await api.post('/auth/demo', { console: webPosition(), duty: demoDuty })
       await checkMe()
     } catch (err) {
       setError(errText(err))
@@ -80,7 +121,7 @@ export default function Login() {
     setError('')
     try {
       await api.post('/auth/login', {
-        username, password, code, duty: isWindowsMdt() ? 'field' : duty ?? '', training, exercise: training ? exercise.trim() : '',
+        username, password, code, duty: isWindowsMdt() ? 'field' : duty ?? '',
         workstation: localStorage.getItem('bd.ws') ?? '', console: webPosition(), unit: unit.trim().toUpperCase(),
       })
       if (unit) localStorage.setItem('bd-unit', unit.trim().toUpperCase())
@@ -105,6 +146,7 @@ export default function Login() {
   }
   const qr = useMemo(() => (need?.enrol ? renderSVG(need.enrol.uri, { border: 2 }) : ''), [need?.enrol])
   const askingDuty = !!need?.duties?.length
+  if(recover)return <Recovery initial={username} close={()=>{setRecover(false);setPassword("");setNeed(null);setError("")}}/>
   return (
     <div className="grid h-full place-items-center overflow-y-auto bg-[radial-gradient(ellipse_at_top,var(--color-slate-900),var(--color-slate-950))] p-6">
       <div className="w-full max-w-md space-y-3">
@@ -195,20 +237,7 @@ export default function Login() {
               <button type="button" className="btn btn-ghost mt-2 text-xs" onClick={() => setNeed(null)}>Back</button>
             </fieldset>
           )}
-          {!askingDuty && (
-            <div className="space-y-1.5">
-              <label className="flex items-start gap-2 text-sm text-slate-300">
-                <input type="checkbox" className="mt-1" checked={training} onChange={(e) => setTraining(e.target.checked)} />
-                <span>Training<span className="block text-xs text-slate-500">A board of its own. Nothing reaches the live board.</span></span>
-              </label>
-              {training && (
-                <div className="ml-6">
-                  <label className="label" htmlFor="ex">Exercise (optional)</label>
-                  <input id="ex" className="input" placeholder="The name your instructor gave, or leave empty to practise alone" value={exercise} onChange={(e) => setExercise(e.target.value)} />
-                </div>
-              )}
-            </div>
-          )}
+          {!need && <button type="button" className="text-sm text-sky-400 hover:underline" onClick={()=>setRecover(true)}>Forgot password?</button>}
           {error && <p role="alert" className="rounded-md border border-rose-800 bg-rose-950/50 px-3 py-2 text-sm text-rose-200">{error}</p>}
           {!askingDuty && (
             <button className="btn btn-go w-full py-2 text-sm" name="Sign in" disabled={busy || !username || !password || ((!!need?.code || !!need?.enrol) && code.length < 6)}>

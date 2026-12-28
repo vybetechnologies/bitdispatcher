@@ -55,12 +55,13 @@ func problem(field, format string, a ...any) error {
 
 // Notice tells subscribers the state changed.
 type Notice struct {
-	Seq   uint64 `json:"seq"`
-	Type  string `json:"type"`
-	Inc   string `json:"incident,omitempty"`
-	Unit  string `json:"unit,omitempty"`
-	Call  string `json:"call,omitempty"`
-	Actor string `json:"actor"`
+	CitationChange string `json:"-"`
+	Seq            uint64 `json:"seq"`
+	Type           string `json:"type"`
+	Inc            string `json:"incident,omitempty"`
+	Unit           string `json:"unit,omitempty"`
+	Call           string `json:"call,omitempty"`
+	Actor          string `json:"actor"`
 }
 
 // Engine is the dispatch core.
@@ -200,10 +201,24 @@ func (e *Engine) write(a Actor, typ string, r refs, data any) (ledger.Event, err
 	if ev.At.After(e.lastAt) {
 		e.lastAt = ev.At
 	}
+	previousStatus := ""
+	if c, ok := data.(Citation); ok && typ == EvCitation {
+		if old := e.st.Citations[c.Number]; old != nil {
+			previousStatus = old.Status
+		}
+	}
 	if err := e.st.apply(ev); err != nil {
 		return ev, err
 	}
-	e.notify(Notice{Seq: ev.Seq, Type: typ, Inc: r.Incident, Unit: r.Unit, Call: r.Call, Actor: a.User})
+	n := Notice{Seq: ev.Seq, Type: typ, Inc: r.Incident, Unit: r.Unit, Call: r.Call, Actor: a.User}
+	if c, ok := data.(Citation); ok && typ == EvCitation {
+		if c.PaymentAfterVoid {
+			n.CitationChange = "Payment received after void"
+		} else if c.Status == "paid" || c.Status == "void" || c.Status == "issued" && previousStatus == "draft" {
+			n.CitationChange = "Citation " + c.Status
+		}
+	}
+	e.notify(n)
 	return ev, nil
 }
 
@@ -497,7 +512,7 @@ func (e *Engine) Record(a Actor, typ string, data any) error {
 	case EvUserSaved, EvUserRemoved, EvIntegration, EvSignIn, EvSignInFailed, EvSignOut, EvMapRecording, EvMapRecorded, EvMapFailed,
 		EvPhotosRecording, EvPhotosRecorded, EvPhotosFailed,
 		EvAdvisorySuggested, EvAdvisoryDecided, EvAdvisoryWithdrawn, EvGISImporting, EvGISImported, EvGISFailed, EvJusticeQuery, EvIBRExported,
-		EvLocked, EvUnlocked, EvReviewExported, EvConfigStaged, EvWorkstationCode, EvUserDuties, EvUserMFAReset, EvRecordsViewed, EvTrainingInject,
+		EvLocked, EvUnlocked, EvReviewExported, EvConfigStaged, EvWorkstationCode, EvUserDuties, EvUserMFAReset, EvPasswordRecovered, EvRecordsViewed, EvTrainingInject,
 		EvMDTOfflineApplied, EvMDTOfflinePosition, EvAccessRefused, EvSearched, EvSearchOpened, EvCommandRefused, EvSupportBundle, EvPIPSent, EvMapChecked:
 	default:
 		return fmt.Errorf("cad: %s is not a record event", typ)

@@ -361,6 +361,7 @@ func (s *Server) workstationRoutes() {
 			fail(w, 422, err.Error())
 			return
 		}
+		s.accountNotice(name, "Your CAD authenticator was reset")
 		s.Eng.Record(a, cad.EvUserMFAReset, map[string]string{"username": name})
 		w.WriteHeader(http.StatusNoContent)
 	})

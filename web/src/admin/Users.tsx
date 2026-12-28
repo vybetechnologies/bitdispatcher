@@ -9,8 +9,8 @@ import { ago, useNow } from '../util'
 import type { Session } from '../types'
 import { Page, Table } from './Admin'
 
-type U = { mdtUnit?: string; username: string; name: string; role: string; disabled?: boolean; demo?: boolean; created: string; lastIn?: string; duties?: string[]; mfa?: boolean }
-type Draft = { mdtUnit: string; username: string; name: string; role: string; password: string; disabled: boolean; demo: boolean; isNew: boolean; duties: string[]; mfa: boolean }
+type U = { email?:string; notify?:boolean; mdtUnit?: string; username: string; name: string; role: string; disabled?: boolean; demo?: boolean; created: string; lastIn?: string; duties?: string[]; mfa?: boolean }
+type Draft = { email:string; notify:boolean; mdtUnit: string; username: string; name: string; role: string; password: string; disabled: boolean; demo: boolean; isNew: boolean; duties: string[]; mfa: boolean }
 
 // The duties a person can hold, in the order the sign-in page offers them; their role follows from them.
 const DUTIES = SECURITY_DUTIES
@@ -44,7 +44,7 @@ export default function Users() {
     try {
       const name = encodeURIComponent(d.username.trim().toLowerCase())
       const role = roleFor(d.duties) || d.role
-      const r = await api.put<{ password?: string }>(`/admin/users/${name}`, { name: d.name, role, password: d.password, disabled: d.disabled, demo: d.demo, generate })
+      const r = await api.put<{ password?: string }>(`/admin/users/${name}`, { email:d.email.trim(), notify:d.notify, name: d.name, role, password: d.password, disabled: d.disabled, demo: d.demo, generate })
       if (d.duties.length) await api.put(`/admin/users/${name}/duties`, { duties: d.duties })
       await api.put(`/admin/users/${name}/mdt-unit`, { unit: d.mdtUnit }); await checkMe()
       if (r.password) setShown(previous => [...previous.filter(item => item.username !== d.username), { username: d.username, password: r.password! }])
@@ -59,7 +59,7 @@ export default function Users() {
     <Page
       title="Users and positions"
       intro="Who can sign in, and the duties each holds. At sign-in a person chooses the duty they are working; what they may do follows it, and the workstation gives the position. Every action is recorded with the person, the duty and the position."
-      actions={<button className="btn btn-go" onClick={() => setD({ username: '', name: '', role: 'dispatcher', password: '', disabled: false, demo: false, isNew: true, duties: ['calltaker', 'dispatcher'], mfa: false, mdtUnit: '' })}><Plus size={14} aria-hidden /> Add user</button>}
+      actions={<button className="btn btn-go" onClick={() => setD({ email:'', notify:false, username: '', name: '', role: 'dispatcher', password: '', disabled: false, demo: false, isNew: true, duties: ['calltaker', 'dispatcher'], mfa: false, mdtUnit: '' })}><Plus size={14} aria-hidden /> Add user</button>}
     >
       {shown.length > 0 && (
         <div role="status" className="mb-3 rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-sm text-emerald-200">
@@ -69,7 +69,7 @@ export default function Users() {
       )}
       <Table head={['Username', 'Name', 'Duties', 'MDT unit', 'MFA', 'Last sign-in', 'State']}>
         {items.map((u) => (
-          <tr key={u.username} className="cursor-pointer hover:bg-slate-800/50" onClick={() => setD({ username: u.username, name: u.name, role: u.role, password: '', disabled: !!u.disabled, demo: !!u.demo, isNew: false, duties: u.duties ?? [], mfa: !!u.mfa, mdtUnit: u.mdtUnit ?? '' })}>
+          <tr key={u.username} className="cursor-pointer hover:bg-slate-800/50" onClick={() => setD({ email:u.email??"",notify:!!u.notify, username: u.username, name: u.name, role: u.role, password: '', disabled: !!u.disabled, demo: !!u.demo, isNew: false, duties: u.duties ?? [], mfa: !!u.mfa, mdtUnit: u.mdtUnit ?? '' })}>
             <td className="px-3 py-1.5 font-mono text-slate-100">{u.username}{u.username === me?.username && <span className="ml-1 text-xs text-slate-500">(you)</span>}{u.demo && <span className="chip ml-2 bg-sky-500/20 px-1.5 text-[10px] font-bold uppercase text-sky-200" title="Offered on the sign-in page: Sign in as the demo user">demo</span>}</td>
             <td className="px-3 text-slate-200">{u.name}</td>
             <td className="px-3 text-xs text-slate-300">{(u.duties ?? [u.role]).map((x) => DUTIES.find(([k]) => k === x)?.[1] ?? x).join(', ')}</td>
@@ -113,6 +113,8 @@ export default function Users() {
         >
           <div className="space-y-3">
             <Field label="Username" htmlFor="un"><input id="un" className="input font-mono" disabled={!d.isNew} value={d.username} onChange={(e) => setD({ ...d, username: e.target.value })} /></Field>
+            <Field label="Recovery and notification email" htmlFor="las-email"><input className="input" id="las-email" type="email" autoComplete="off" value={d.email} onChange={e=>setD({...d,email:e.target.value})}/></Field>
+            <label className="flex gap-2 text-sm"><input type="checkbox" checked={d.notify} onChange={e=>setD({...d,notify:e.target.checked})}/> Email dispatch, BOLO, emergency, report and citation updates (supervisors and administrators)</label>
             <Field label="Name" htmlFor="nm"><input id="nm" className="input" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
             <fieldset>
               <legend className="label">Duties (qualifications)</legend><label className="label">Role preset<select aria-label="Role preset" className="input mb-2" value="" onChange={e => { const preset = SECURITY_ROLE_PRESETS.find(([name]) => name === e.target.value); if (preset) setD({ ...d, duties: d.username === me?.username ? [...new Set([...preset[1], 'admin'])] : [...preset[1]] }) }}><option value="">Choose a role preset</option>{SECURITY_ROLE_PRESETS.map(([name]) => <option key={name}>{name}</option>)}</select></label>

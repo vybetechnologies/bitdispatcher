@@ -143,7 +143,7 @@ export default function SettingsPage({ view }: { view: View }) {
           <div className="grid grid-cols-2 gap-2">
             <Field label="One-time codes at sign-in" htmlFor="mfa">
               <select id="mfa" className="input" value={s.security?.mfa || 'off'} onChange={(e) => up({ security: { ...s.security, mfa: e.target.value as 'off' } })}>
-                <option value="off">Off (anyone who set one up still uses it)</option><option value="admins">Supervisors and administrators</option><option value="everyone">Everyone</option>
+                <option value="off">Off (password only)</option><option value="admins">Supervisors and administrators</option><option value="everyone">Everyone</option>
               </select>
             </Field>
             <Field label="Lock a console after (minutes without input)" htmlFor="lck" hint="0: never. Ctrl+Shift+L locks at once; the same person unlocks with their password"><input id="lck" type="number" min={0} className="input font-mono" value={s.security?.lockMinutes ?? 0} onChange={(e) => up({ security: { ...s.security, lockMinutes: Number(e.target.value) } })} /></Field>

@@ -41,6 +41,9 @@ const iterations = 600_000
 
 // User is a person who can sign in.
 type User struct {
+	Email    string `json:"email,omitempty"`
+	Notify   bool   `json:"notify,omitempty"`
+	reset    resetRequest
 	MDTUnit  string    `json:"mdtUnit,omitempty"`
 	Username string    `json:"username"`
 	Name     string    `json:"name"`
@@ -63,6 +66,8 @@ type User struct {
 
 // Public is a user without secrets.
 type Public struct {
+	Email    string    `json:"email,omitempty"`
+	Notify   bool      `json:"notify,omitempty"`
 	MDTUnit  string    `json:"mdtUnit,omitempty"`
 	Username string    `json:"username"`
 	Name     string    `json:"name"`
@@ -219,7 +224,13 @@ func (s *Store) Empty() bool {
 
 // Save adds or changes a user. An empty password keeps the current one (a new user needs one).
 func (s *Store) Save(username, name, role, password string, disabled bool) error {
+	return s.SaveAccount(username, name, role, password, disabled, nil, nil)
+}
+func (s *Store) SaveAccount(username, name, role, password string, disabled bool, email *string, notify *bool) error {
 	username = strings.ToLower(strings.TrimSpace(username))
+	if email != nil && !validEmail(*email) {
+		return errors.New("enter a valid email address")
+	}
 	if !reUser.MatchString(username) {
 		return errors.New("a username is 2 to 32 lower-case letters, digits, dots, dashes or underscores")
 	}
@@ -254,6 +265,15 @@ func (s *Store) Save(username, name, role, password string, disabled bool) error
 	}
 	if role != u.Role && len(u.Duties) > 0 && RoleForDuties(u.Duties) != role {
 		u.Duties = nil // the new role's usual duties
+	}
+	if password != "" || disabled || email != nil && u.Email != *email {
+		u.reset = resetRequest{}
+	}
+	if email != nil {
+		u.Email = *email
+	}
+	if notify != nil {
+		u.Notify = *notify
 	}
 	u.Name, u.Role, u.Disabled = strings.TrimSpace(name), role, disabled
 	s.users[username] = u
@@ -311,7 +331,7 @@ func (s *Store) List() []Public {
 	defer s.unlock()
 	out := []Public{}
 	for _, u := range s.users {
-		out = append(out, Public{Username: u.Username, Name: u.Name, Role: u.Role, Disabled: u.Disabled, Demo: u.Demo, Created: u.Created, LastIn: u.LastIn,
+		out = append(out, Public{Email: u.Email, Notify: u.Notify, Username: u.Username, Name: u.Name, Role: u.Role, Disabled: u.Disabled, Demo: u.Demo, Created: u.Created, LastIn: u.LastIn,
 			Duties: u.duties(), MFA: u.TOTP != "", MDTUnit: u.MDTUnit})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Username < out[j].Username })

@@ -35,36 +35,37 @@ const (
 
 // Events of call entry and the roles' work.
 const (
-	EvIncModifiers    = "incident.modifiers"
-	EvIncPerson       = "incident.person"
-	EvIncVehicle      = "incident.vehicle"
-	EvIncCallerAt     = "incident.caller-location"
-	EvIncNotice       = "incident.notice"
-	EvIncTalkgroup    = "incident.talkgroup"
-	EvIncLocOffered   = "incident.location-offered"
-	EvIncLocDecided   = "incident.location-decided"
-	EvIncVerified     = "incident.location-verified"
-	EvUnitAcked       = "unit.acked"
-	EvBOLOSaved       = "bolo.saved"
-	EvBOLOCancelled   = "bolo.cancelled"
-	EvFacilitySaved   = "facility.saved"
-	EvFacilityStatus  = "facility.status"
-	EvFacilityGone    = "facility.removed"
-	EvPassdown        = "passdown.added"
-	EvPlanSaved       = "plan.saved"
-	EvPlanRemoved     = "plan.removed"
-	EvGuidanceSaved   = "guidance.saved"
-	EvGuidanceGone    = "guidance.removed"
-	EvGuidanceShown   = "guidance.shown"
-	EvLocked          = "session.locked"
-	EvUnlocked        = "session.unlocked"
-	EvReviewExported  = "review.exported"
-	EvConfigStaged    = "config.published" // configuration published from the staging (training) board
-	EvWorkstationCode = "workstation.code"
-	EvUserDuties      = "user.duties"
-	EvUserMFAReset    = "user.mfa-reset"
-	EvRecordsViewed   = "records.viewed" // an incident's record opened for review
-	EvTrainingInject  = "training.inject"
+	EvIncModifiers      = "incident.modifiers"
+	EvIncPerson         = "incident.person"
+	EvIncVehicle        = "incident.vehicle"
+	EvIncCallerAt       = "incident.caller-location"
+	EvIncNotice         = "incident.notice"
+	EvIncTalkgroup      = "incident.talkgroup"
+	EvIncLocOffered     = "incident.location-offered"
+	EvIncLocDecided     = "incident.location-decided"
+	EvIncVerified       = "incident.location-verified"
+	EvUnitAcked         = "unit.acked"
+	EvBOLOSaved         = "bolo.saved"
+	EvBOLOCancelled     = "bolo.cancelled"
+	EvFacilitySaved     = "facility.saved"
+	EvFacilityStatus    = "facility.status"
+	EvFacilityGone      = "facility.removed"
+	EvPassdown          = "passdown.added"
+	EvPlanSaved         = "plan.saved"
+	EvPlanRemoved       = "plan.removed"
+	EvGuidanceSaved     = "guidance.saved"
+	EvGuidanceGone      = "guidance.removed"
+	EvGuidanceShown     = "guidance.shown"
+	EvLocked            = "session.locked"
+	EvUnlocked          = "session.unlocked"
+	EvReviewExported    = "review.exported"
+	EvConfigStaged      = "config.published" // configuration published from the staging (training) board
+	EvWorkstationCode   = "workstation.code"
+	EvUserDuties        = "user.duties"
+	EvPasswordRecovered = "user.password-recovered"
+	EvUserMFAReset      = "user.mfa-reset"
+	EvRecordsViewed     = "records.viewed" // an incident's record opened for review
+	EvTrainingInject    = "training.inject"
 )
 
 // Modifier is one of the agency's incident modifiers: weapons involved, in progress, entrapment. A modifier
@@ -1272,7 +1273,7 @@ func (s *State) applyEntry(e ledger.Event) (bool, error) {
 		if in, ok := s.Incidents[e.Incident]; ok {
 			in.Guidance = append(in.Guidance, v["shown"]...)
 		}
-	case EvLocked, EvUnlocked, EvReviewExported, EvConfigStaged, EvWorkstationCode, EvUserDuties, EvUserMFAReset, EvRecordsViewed, EvTrainingInject:
+	case EvLocked, EvUnlocked, EvReviewExported, EvConfigStaged, EvWorkstationCode, EvUserDuties, EvUserMFAReset, EvPasswordRecovered, EvRecordsViewed, EvTrainingInject:
 		// Recorded for the audit; they change nothing on the board.
 	default:
 		return false, nil

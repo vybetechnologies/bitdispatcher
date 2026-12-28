@@ -192,6 +192,8 @@ type Request struct {
 // mfaRequired is whether the policy asks this person for a one-time code.
 func (s *Store) mfaRequired(u *User) bool {
 	switch s.MFA {
+	case "off":
+		return false
 	case "everyone":
 		return true
 	case "admins":
@@ -343,7 +345,7 @@ func (s *Store) Unlock(id, password, code string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.TOTP != "" {
+	if u.TOTP != "" && s.mfaRequired(u) {
 		if err := fipsRefuses(u.TOTP); err != nil {
 			return nil, err
 		}

@@ -9,6 +9,7 @@ import (
 // discipline/capability keys are retained for compatibility, not as a claim of police authority.
 func LASSettings() Settings {
 	s := DefaultSettings()
+	s.Security.MFA = "off"
 	s.Agency = "Lakes Area Security"
 	s.IncidentPrefix = "LAS"
 	s.MapCenter = [2]float64{46.8772, -96.7898}

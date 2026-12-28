@@ -74,7 +74,7 @@ func (s *Server) citationRoutes() {
 		if _, ok := s.citationAgency(w, r, se, a); !ok {
 			return
 		}
-		email := false
+		email := s.mailer != nil && !s.isTraining
 		for _, g := range s.pagingConfig().Gateways {
 			if g.Kind == paging.Email {
 				email = true
@@ -283,13 +283,18 @@ func (s *Server) citationRoutes() {
 				break
 			}
 		}
-		if gateway == nil {
+		if gateway == nil && s.mailer == nil {
 			fail(w, 503, "configure an email gateway in Admin → Integrations first")
 			return
 		}
 		body := citationText(c)
-		results := s.pageSender().Send(r.Context(), *gateway, paging.Page{ID: c.Number, Subject: "Lakes Area Security citation " + c.Number, Text: body, At: time.Now()}, []paging.Recipient{{Email: address.Address}})
-		success := len(results) == 1 && results[0].OK
+		success := false
+		if s.mailer != nil {
+			success = s.mailer.send(r.Context(), address.Address, "Lakes Area Security citation "+c.Number, body) == nil
+		} else {
+			results := s.pageSender().Send(r.Context(), *gateway, paging.Page{ID: c.Number, Subject: "Lakes Area Security citation " + c.Number, Text: body, At: time.Now()}, []paging.Recipient{{Email: address.Address}})
+			success = len(results) == 1 && results[0].OK
+		}
 		s.Eng.Record(a, cad.EvRecordsViewed, map[string]any{"kind": "citation-email", "citation": c.Number, "recipient": paging.Mask(address.Address), "sent": success})
 		if !success {
 			fail(w, 502, "email delivery failed; retry or print a copy")
