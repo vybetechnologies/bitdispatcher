@@ -13,6 +13,7 @@ export default defineConfig({
     minify: process.env.BD_SOURCEMAP !== "1",
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
+      input: ['index.html','civil.html'],
       output: { manualChunks: { map: ['maplibre-gl'], react: ['react', 'react-dom', 'react-router-dom'] } },
     },
   },

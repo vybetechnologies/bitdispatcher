@@ -8,7 +8,7 @@ export const BRAND = {
 export const SECURITY_DISCIPLINES = [{ value: 'police', label: 'Security' }, { value: 'other', label: 'Administrative / support' }]
 export const SECURITY_DUTIES: [string, string][] = [
   ['calltaker', 'Call intake'], ['police', 'Security dispatcher'], ['dispatcher', 'Dispatcher'],
-  ['supervisor', 'Supervisor'], ['admin', 'Administrator'], ['records', 'Records'], ['field', 'Security officer (MDT)'], ['viewer', 'Viewer'],
+  ['supervisor', 'Supervisor'], ['admin', 'Administrator'], ['records', 'Records'], ['process','Process server'], ['field', 'Security officer (MDT)'], ['viewer', 'Viewer'],
 ]
 export const disciplineLabel = (key: string) => SECURITY_DISCIPLINES.find(d => d.value === key)?.label ?? `${key} (historical)`
 export const UNAVAILABLE_ADMIN = new Set(['agencies', 'facilities', 'publicalerts', 'pip'])
@@ -20,6 +20,7 @@ export const SECURITY_ROLE_PRESETS: [string, string[]][] = [
   ['Dispatcher', ['dispatcher', 'calltaker', 'police']],
   ['Operations supervisor + MDT', ['supervisor', 'dispatcher', 'records', 'field']],
   ['Security officer / MDT', ['field']],
+  ['Process server / Civil Service', ['process']],
   ['Records staff', ['records']],
   ['Read-only observer', ['viewer']],
 ]

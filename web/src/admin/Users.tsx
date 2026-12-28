@@ -16,6 +16,7 @@ type Draft = { email:string; notify:boolean; mdtUnit: string; username: string; 
 const DUTIES = SECURITY_DUTIES
 
 const ROLES = [
+  ['process','Process server · assigned civil jobs only'],
   ['dispatcher', 'Dispatcher: works incidents and units'],
   ['supervisor', 'Supervisor: also reopens incidents and reads the ledger'],
   ['admin', 'Administrator: also changes configuration and users'],
@@ -44,9 +45,10 @@ export default function Users() {
     try {
       const name = encodeURIComponent(d.username.trim().toLowerCase())
       const role = roleFor(d.duties) || d.role
-      const r = await api.put<{ password?: string }>(`/admin/users/${name}`, { email:d.email.trim(), notify:d.notify, name: d.name, role, password: d.password, disabled: d.disabled, demo: d.demo, generate })
+      if (role==='process' && d.duties.length!==1) throw new Error('Choose Process server on its own')
+      const r = await api.put<{ password?: string }>(`/admin/users/${name}`, { email:d.email.trim(), notify:role!=='process'&&d.notify, name: d.name, role, password: d.password, disabled: d.disabled, demo: d.demo, generate })
       if (d.duties.length) await api.put(`/admin/users/${name}/duties`, { duties: d.duties })
-      await api.put(`/admin/users/${name}/mdt-unit`, { unit: d.mdtUnit }); await checkMe()
+      await api.put(`/admin/users/${name}/mdt-unit`, { unit: role==='process'?'':d.mdtUnit }); await checkMe()
       if (r.password) setShown(previous => [...previous.filter(item => item.username !== d.username), { username: d.username, password: r.password! }])
       toast.success(`${d.username} saved`)
       setD(null)
@@ -117,16 +119,16 @@ export default function Users() {
             <label className="flex gap-2 text-sm"><input type="checkbox" checked={d.notify} onChange={e=>setD({...d,notify:e.target.checked})}/> Email dispatch, BOLO, emergency, report and citation updates (supervisors and administrators)</label>
             <Field label="Name" htmlFor="nm"><input id="nm" className="input" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
             <fieldset>
-              <legend className="label">Duties (qualifications)</legend><label className="label">Role preset<select aria-label="Role preset" className="input mb-2" value="" onChange={e => { const preset = SECURITY_ROLE_PRESETS.find(([name]) => name === e.target.value); if (preset) setD({ ...d, duties: d.username === me?.username ? [...new Set([...preset[1], 'admin'])] : [...preset[1]] }) }}><option value="">Choose a role preset</option>{SECURITY_ROLE_PRESETS.map(([name]) => <option key={name}>{name}</option>)}</select></label>
+              <legend className="label">Duties (qualifications)</legend><label className="label">Role preset<select aria-label="Role preset" className="input mb-2" value="" onChange={e => { const preset = SECURITY_ROLE_PRESETS.find(([name]) => name === e.target.value); if (preset) setD({ ...d, duties: d.username === me?.username ? [...new Set([...preset[1], 'admin'])] : [...preset[1]] }) }}><option value="">Choose a role preset</option>{SECURITY_ROLE_PRESETS.filter(([,ds])=>d.username!==me?.username||!ds.includes("process")).map(([name]) => <option key={name}>{name}</option>)}</select></label>
               <div className="grid grid-cols-2 gap-1">
                 {DUTIES.map(([k, l]) => (
                   <label key={k} className="flex items-center gap-1.5 text-sm text-slate-300">
-                    <input type="checkbox" checked={d.duties.includes(k)} disabled={d.username === me?.username && k === 'admin'} onChange={(e) => setD({ ...d, duties: e.target.checked ? [...d.duties, k] : d.duties.filter((x) => x !== k) })} /> {l}
+                    <input type="checkbox" checked={d.duties.includes(k)} disabled={d.username === me?.username && (k === 'admin'||k==='process')} onChange={(e) => setD({ ...d, duties: e.target.checked ? k==='process'?['process']:[...d.duties.filter(v=>v!=='process'), k] : d.duties.filter((x) => x !== k) })} /> {l}
                   </label>
                 ))}
               </div>
               <p className="mt-1 text-xs text-slate-500">{d.username === me?.username ? 'Keep Administrator selected to preserve your administrative access. MDT is a separate field duty; it does not remove Administrator.' : `Rights: ${ROLES.find(([v]) => v === (roleFor(d.duties) || d.role))?.[1] ?? '—'}. A supervisor keeps supervisory rights when covering a position; an administrator works as one only when signed in as Administrator.`}</p>
-            </fieldset><Field label="Assigned MDT unit" htmlFor="mdt-unit" hint="This account can operate only this unit through MDT, including when signed in as Administrator. Unassigned accounts cannot open MDT."><select id="mdt-unit" className="input" value={d.mdtUnit} onChange={e => setD({...d, mdtUnit: e.target.value})}><option value="">Unassigned</option>{view?.units.map(u => <option key={u.id} value={u.id}>{u.id} · {u.name}</option>)}</select></Field>
+            </fieldset>{!d.duties.includes("process")&&<Field label="Assigned MDT unit" htmlFor="mdt-unit" hint="This account can operate only this unit through MDT, including when signed in as Administrator. Unassigned accounts cannot open MDT."><select id="mdt-unit" className="input" value={d.mdtUnit} onChange={e => setD({...d, mdtUnit: e.target.value})}><option value="">Unassigned</option>{view?.units.map(u => <option key={u.id} value={u.id}>{u.id} · {u.name}</option>)}</select></Field>}
             {!d.isNew && (
               <div className="flex items-center gap-2 text-sm text-slate-300">
                 One-time codes: {d.mfa ? <span className="text-emerald-300">set up</span> : <span className="text-slate-500">not set up</span>}
@@ -156,6 +158,7 @@ export default function Users() {
 
 /** roleFor is the least role holding every duty, as the server works it out. */
 function roleFor(duties: string[]): string {
+  if(duties.includes('process'))return 'process'
   const rank: Record<string, number> = { viewer: 1, records: 1, field: 1, calltaker: 2, police: 2, fire: 2, ems: 2, dispatcher: 2, supervisor: 3, admin: 4 }
   const role: Record<string, string> = { viewer: 'viewer', records: 'viewer', field: 'field', calltaker: 'dispatcher', police: 'dispatcher', fire: 'dispatcher', ems: 'dispatcher', dispatcher: 'dispatcher', supervisor: 'supervisor', admin: 'admin' }
   let best = ''

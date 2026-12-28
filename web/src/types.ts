@@ -261,10 +261,10 @@ export type PlaceViews = { views: PlaceView[]; problems?: Record<string, string>
 export type ViewsConfig = { eagleviewOn: boolean; eagleviewClientId: string; eagleviewSecretSet: boolean; eagleviewSandbox: boolean; panoramaxOn: boolean; panoramaxUrl: string; mapillaryOn: boolean; mapillaryTokenSet: boolean; googleLink: boolean }
 export type History = { number: string; type?: string; address?: string; lat: number; lon: number; at: string; disposition?: string; note?: string; source?: string }
 
-export type Duty = 'calltaker' | 'police' | 'fire' | 'ems' | 'dispatcher' | 'supervisor' | 'admin' | 'records' | 'field' | 'viewer'
+export type Duty = 'process' | 'calltaker' | 'police' | 'fire' | 'ems' | 'dispatcher' | 'supervisor' | 'admin' | 'records' | 'field' | 'viewer'
 export type Session = {
 	 hash?: string
-  username: string; name: string; role: 'viewer' | 'field' | 'dispatcher' | 'supervisor' | 'admin'; console: string; from: string; created: string; last: string
+  username: string; name: string; role: 'process' | 'viewer' | 'field' | 'dispatcher' | 'supervisor' | 'admin'; console: string; from: string; created: string; last: string
   mdtUnit?: string; training?: boolean; exercise?: string; duty: Duty; locked?: boolean; lockedAt?: string; active?: string; workstation?: string
 }
 

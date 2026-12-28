@@ -24,7 +24,14 @@ type lasMailer struct {
 }
 
 func (m *lasMailer) send(ctx context.Context, to, subject, body string) error {
-	payload, _ := json.Marshal(map[string]any{"from": m.from, "to": []string{to}, "subject": subject, "text": body})
+	return m.sendFile(ctx, to, subject, body, "", "")
+}
+func (m *lasMailer) sendFile(ctx context.Context, to, subject, body, file, content string) error {
+	data := map[string]any{"from": m.from, "to": []string{to}, "subject": subject, "text": body}
+	if file != "" {
+		data["attachments"] = []map[string]string{{"filename": file, "content": content}}
+	}
+	payload, _ := json.Marshal(data)
 	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.resend.com/emails", bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -65,6 +72,7 @@ func (s *Server) accountNotice(name, subject string) {
 }
 
 var operationsMail = map[string]string{
+	cad.EvCivilAlert: "Civil service safety alert — open Civil Service immediately",
 	cad.EvIncCreated: "New call for service", cad.EvIncDispatch: "Unit dispatched", cad.EvIncClosed: "Incident closed",
 	cad.EvEmergency: "Unit emergency", cad.EvEmergencyAck: "Unit emergency acknowledged",
 	cad.EvBOLOSaved: "BOLO issued or updated", cad.EvBOLOCancelled: "BOLO cancelled",

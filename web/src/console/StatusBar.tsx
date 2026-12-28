@@ -254,6 +254,7 @@ function RoadmapButtons({ view }: { view: View }) {
     <>
       <button className="btn btn-ghost px-1.5" onClick={() => setOpen('dir')} aria-label="Contacts directory" title="Contacts directory and who is on call (DIR)"><BookUser size={14} aria-hidden /></button>
       <button className="btn btn-ghost px-1.5" onClick={() => setOpen('sched')} aria-label="Scheduled calls and events" title="Scheduled calls and special events"><CalendarClock size={14} aria-hidden /></button>
+      {police && me?.duty!=="records" && <Link to="/civil" className="btn btn-ghost px-1.5">Civil</Link>}
       {police && <Link to="/papers" className="btn btn-ghost px-1.5" aria-label="Warrants and papers" title="Warrants and papers to serve"><Gavel size={14} aria-hidden /></Link>}
       {open === 'dir' && <DirectoryDialog onClose={() => setOpen('')} />}
       {open === 'sched' && <ScheduleDialog view={view} onClose={() => setOpen('')} />}

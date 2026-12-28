@@ -39,23 +39,24 @@ const (
 	DutySupervisor = "supervisor"
 	DutyAdmin      = "admin"
 	DutyRecords    = "records"
+	DutyProcess    = "process"
 	DutyField      = "field"
 	DutyViewer     = "viewer"
 )
 
 // AllDuties in the order they are offered.
-var AllDuties = []string{DutyCallTaker, DutyPolice, DutyFire, DutyEMS, DutyDispatcher, DutySupervisor, DutyAdmin, DutyRecords, DutyField, DutyViewer}
+var AllDuties = []string{DutyCallTaker, DutyPolice, DutyFire, DutyEMS, DutyDispatcher, DutySupervisor, DutyAdmin, DutyRecords, DutyField, DutyProcess, DutyViewer}
 
 // DutyName is a duty in words.
 func DutyName(d string) string {
 	return map[string]string{DutyCallTaker: "Call-taker", DutyPolice: "Police dispatcher", DutyFire: "Fire dispatcher", DutyEMS: "EMS dispatcher",
 		DutyDispatcher: "Dispatcher (all disciplines)", DutySupervisor: "Supervisor", DutyAdmin: "Administrator", DutyRecords: "Records",
-		DutyField: "Field crew (mobile terminal)", DutyViewer: "Viewer"}[d]
+		DutyProcess: "Process server", DutyField: "Field crew (mobile terminal)", DutyViewer: "Viewer"}[d]
 }
 
 // dutyRank is the role a duty needs a person to have at least.
 var dutyRank = map[string]string{DutyCallTaker: Dispatcher, DutyPolice: Dispatcher, DutyFire: Dispatcher, DutyEMS: Dispatcher,
-	DutyDispatcher: Dispatcher, DutySupervisor: Supervisor, DutyAdmin: Admin, DutyRecords: Viewer, DutyField: Field, DutyViewer: Viewer}
+	DutyDispatcher: Dispatcher, DutySupervisor: Supervisor, DutyAdmin: Admin, DutyRecords: Viewer, DutyProcess: Process, DutyField: Field, DutyViewer: Viewer}
 
 // DutiesFor are the duties a role holds when an administrator has not chosen them.
 func DutiesFor(role string) []string {
@@ -66,6 +67,8 @@ func DutiesFor(role string) []string {
 		return []string{DutySupervisor, DutyDispatcher, DutyCallTaker, DutyPolice, DutyFire, DutyEMS, DutyRecords}
 	case Dispatcher:
 		return []string{DutyDispatcher, DutyCallTaker, DutyPolice, DutyFire, DutyEMS}
+	case Process:
+		return []string{DutyProcess}
 	case Field:
 		return []string{DutyField}
 	case Viewer:
@@ -76,6 +79,9 @@ func DutiesFor(role string) []string {
 
 // RoleForDuties is the least role that holds every duty: what a person with these qualifications is.
 func RoleForDuties(duties []string) string {
+	if slices.Contains(duties, DutyProcess) {
+		return Process
+	}
 	best := ""
 	for _, d := range duties {
 		r := dutyRank[d]
@@ -103,6 +109,8 @@ func SessionRole(duty, userRole string) string {
 			return Supervisor
 		}
 		return Dispatcher
+	case DutyProcess:
+		return Process
 	case DutyField:
 		return Field
 	}
@@ -119,7 +127,7 @@ func (u *User) duties() []string {
 // defaultDuty is the duty an old-style sign-in (no choice) works: the highest the person holds.
 func (u *User) defaultDuty() string {
 	ds := u.duties()
-	for _, want := range []string{DutyAdmin, DutySupervisor, DutyDispatcher, DutyCallTaker, DutyPolice, DutyFire, DutyEMS, DutyRecords, DutyField, DutyViewer} {
+	for _, want := range []string{DutyAdmin, DutySupervisor, DutyDispatcher, DutyCallTaker, DutyPolice, DutyFire, DutyEMS, DutyRecords, DutyField, DutyProcess, DutyViewer} {
 		if slices.Contains(ds, want) {
 			return want
 		}
@@ -144,6 +152,9 @@ func (s *Store) SetDuties(username string, duties []string) error {
 		return errors.New("choose at least one duty")
 	}
 	role := RoleForDuties(clean)
+	if role == Process && len(clean) != 1 {
+		return errors.New("process server requires a dedicated account")
+	}
 	s.mu.Lock()
 	defer s.unlock()
 	u, ok := s.users[strings.ToLower(username)]
@@ -155,6 +166,9 @@ func (s *Store) SetDuties(username string, duties []string) error {
 	}
 	if u.Demo && !demoRole(role) {
 		return errors.New("the public demonstration account cannot be an administrator or a field crew")
+	}
+	if (u.Role == Process) != (role == Process) {
+		s.endSessionsOf(u.Username)
 	}
 	u.Duties, u.Role = clean, role
 	for _, se := range s.sessions {

@@ -163,6 +163,10 @@ export function connect() {
   })
   es.addEventListener('change', (ev) => {
     const n = JSON.parse((ev as MessageEvent).data) as Notice
+    if(n.type==='civil.alert'||n.type==='civil.activity'){
+      if(s.me&&['admin','supervisor','dispatcher'].includes(s.me.role))window.dispatchEvent(new CustomEvent('las-civil',{detail:n.type}))
+      return
+    }
     if (n.type !== 'unit.heard' && n.type !== 'unit.location') {
       set({ activity: [{ ...n, at: Date.now() }, ...s.activity].slice(0, 60) })
     }
@@ -209,7 +213,7 @@ export function serverNow(): number {
 }
 
 export const can = {
-  dispatch: (me: Session | null) => !!me && me.role !== 'viewer' && me.role !== 'field',
+  dispatch: (me: Session | null) => !!me && me.role !== 'process' && me.role !== 'viewer' && me.role !== 'field',
   supervise: (me: Session | null) => !!me && (me.role === 'supervisor' || me.role === 'admin'),
   admin: (me: Session | null) => me?.role === 'admin',
 }

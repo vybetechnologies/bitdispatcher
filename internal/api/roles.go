@@ -95,6 +95,11 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]any{"need": need, "workstation": ws})
 		return
 	}
+	if se.Role == auth.Process && b.Training {
+		s.Auth.Logout(se.ID)
+		fail(w, 403, "Civil Service is available on the live board only")
+		return
+	}
 	// A field crew signs in as its unit.
 	if se.Duty == auth.DutyField {
 		unit := firstNonEmpty(strings.ToUpper(strings.TrimSpace(b.Unit)), console)

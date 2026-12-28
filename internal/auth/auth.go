@@ -23,6 +23,7 @@ import (
 // Roles, least to most.
 const (
 	Viewer     = "viewer"
+	Process    = "process"
 	Field      = "field" // a crew on a mobile data terminal: signs in as its unit
 	Dispatcher = "dispatcher"
 	Supervisor = "supervisor"
@@ -32,10 +33,15 @@ const (
 var rank = map[string]int{Viewer: 1, Field: 1, Dispatcher: 2, Supervisor: 3, Admin: 4}
 
 // AtLeast reports whether role has at least the rights of want.
-func AtLeast(role, want string) bool { return rank[role] >= rank[want] && rank[role] > 0 }
+func AtLeast(role, want string) bool {
+	if role == Process || want == Process {
+		return role == want
+	}
+	return rank[role] >= rank[want] && rank[role] > 0
+}
 
 // ValidRole reports a known role.
-func ValidRole(r string) bool { return rank[r] > 0 }
+func ValidRole(r string) bool { return r == Process || rank[r] > 0 }
 
 const iterations = 600_000
 
@@ -275,6 +281,9 @@ func (s *Store) SaveAccount(username, name, role, password string, disabled bool
 	if notify != nil {
 		u.Notify = *notify
 	}
+	if (u.Role == Process) != (role == Process) {
+		s.endSessionsOf(username)
+	}
 	u.Name, u.Role, u.Disabled = strings.TrimSpace(name), role, disabled
 	s.users[username] = u
 	if disabled {
@@ -368,7 +377,9 @@ func (s *Store) Login(username, password, console, from string) (*Session, error
 
 // demoRole is whether a role may be the public demonstration account's: never an administrator (anyone could
 // change the configuration) nor a field crew (it signs in as a unit).
-func demoRole(role string) bool { return role != Admin && role != Field && ValidRole(role) }
+func demoRole(role string) bool {
+	return role != Process && role != Admin && role != Field && ValidRole(role)
+}
 
 // SetDemo makes a user the public demonstration account, or stops it being one. There is one at most: making
 // one user it stops any other.

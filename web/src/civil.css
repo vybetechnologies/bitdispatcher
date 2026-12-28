@@ -1,0 +1,43 @@
+.civil .panel {
+  border-radius: 0.5rem;
+}
+.civil .btn {
+  min-height: 2.15rem;
+}
+.civil textarea {
+  min-height: 5rem;
+}
+@media print {
+  body:has(.civil-proof) * {
+    visibility: hidden;
+  }
+  body:has(.civil-proof),
+  body:has(.civil-proof) #root,
+  body:has(.civil-proof) *:has(.civil-proof) {
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    position: static !important;
+  }
+  .civil-proof,
+  .civil-proof * {
+    visibility: visible !important;
+    color: black !important;
+    background: white !important;
+  }
+  .civil-proof {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    font-size: 12pt;
+  }
+  .civil-proof article {
+    break-inside: avoid;
+  }
+  .civil-proof h1 {
+    font-size: 18pt;
+    font-weight: 700;
+  }
+}

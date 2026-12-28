@@ -200,6 +200,7 @@ type State struct {
 	finalState
 	FenceAlerts []FenceAlert `json:"fenceAlerts"`
 	inFence     map[string][]string
+	Civil       CivilBoard        `json:"civil"`
 	Papers      map[string]*Paper `json:"papers"`
 	paperCount  int
 	AlertLists  map[string]*AlertList `json:"alertLists"` // public alert subscriber lists

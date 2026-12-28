@@ -34,6 +34,7 @@ const Records = lazy(() => import('./records/Records'))
 const Taker = lazy(() => import('./taker/Taker'))
 const Station = lazy(() => import('./Station'))
 const Papers = lazy(() => import('./records/Papers'))
+const Civil=lazy(()=>import('./Civil'))
 const PageReply = lazy(() => import('./PageReply'))
 const Staffing = lazy(() => import('./console/Staffing'))
 const Supervisor = lazy(() => import('./super/Supervisor'))
@@ -74,13 +75,22 @@ function Home() {
 }
 
 export default function App(){if(!isWindowsMdt()&&(window.location.hostname==='citations.lakesareasecurity.com'||window.location.hash.split('?')[0]==='#/citations'))return <CitationPortal/>;return <PrivateApp/>}
+function CivilNotice(){
+ const [open,setOpen]=useState(false)
+ useEffect(()=>{
+ const receive=(e:Event)=>{if((e as CustomEvent).detail==='civil.alert')setOpen(true)}
+ window.addEventListener('las-civil',receive)
+ return()=>window.removeEventListener('las-civil',receive)
+ },[])
+ return open?<a className="fixed top-1 left-1/2 z-[9999] -translate-x-1/2 rounded bg-red-700 p-3 font-semibold text-white" role="alert" href="#/civil" onClick={()=>setOpen(false)}>Civil service safety alert · Open assignment desk</a>:null
+}
 function PrivateApp() {
   const me = useStore((s) => s.me)
   const checked = useStore((s) => s.meChecked)
   useEffect(() => {
     checkMe()
   }, [])
-  const signedIn = !!me
+  const signedIn = !!me && me.role!=='process'
   useEffect(() => {
     if (signedIn) connect()
     return () => disconnect()
@@ -92,11 +102,13 @@ function PrivateApp() {
   }, [duty])
   // A paged responder's answer link: no sign-in.
   if (!isWindowsMdt() && window.location.hash.startsWith('#/r/')) return <Suspense fallback={wait('the page')}><PageReply /></Suspense>
+  if (me?.role==="process"){if(!isWindowsMdt())window.location.replace("./civil.html");return <div>Opening Civil Service…</div>}
   if (!checked) return <div className="grid h-full place-items-center text-sm text-slate-500">Starting…</div>
   return (
     <Tooltip.Provider delayDuration={300}>
       <Toaster theme="dark" position="bottom-right" richColors closeButton toastOptions={{ className: 'text-sm' }} />
       <LockGuard />
+      {me&&<CivilNotice/>}
       {me && <KeyTestHost />}
       {me && <SignOffBlocked />}
       <WorkspaceShell>
@@ -136,6 +148,7 @@ function PrivateApp() {
           <Route path="/records" element={<Suspense fallback={<div className="grid h-full place-items-center text-sm text-slate-500">Loading records…</div>}><Records /></Suspense>} />
           <Route path="/records/:id" element={<Suspense fallback={<div className="grid h-full place-items-center text-sm text-slate-500">Loading records…</div>}><Records /></Suspense>} />
           <Route path="/admin/*" element={<Admin />} />
+          <Route path="/civil" element={<Suspense fallback={wait("Civil Service")}><Civil manager /></Suspense>} />
           <Route path="/papers" element={<Suspense fallback={wait('the papers')}><Papers /></Suspense>} />
           <Route path="/station" element={<Suspense fallback={wait('the station screen')}><Station /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />

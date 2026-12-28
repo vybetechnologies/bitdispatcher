@@ -53,7 +53,7 @@ function Recovery({initial,close}:{initial:string;close:()=>void}){
 
 export const DUTY_NAMES: Record<Duty, string> = {
   calltaker: 'Call intake', police: 'Security dispatcher', fire: 'Fire (historical duty)', ems: 'EMS (historical duty)', dispatcher: 'Dispatcher',
-  supervisor: 'Supervisor', admin: 'Administrator', records: 'Records', field: 'Security officer (MDT)', viewer: 'Viewer',
+  supervisor: 'Supervisor', admin: 'Administrator', records: 'Records', process:'Process server', field: 'Security officer (MDT)', viewer: 'Viewer',
 }
 
 // This browser's own position name when it is not an enrolled workstation: made once and kept, so its

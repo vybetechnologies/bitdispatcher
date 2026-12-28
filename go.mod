@@ -9,6 +9,7 @@ require (
 	github.com/bluenviron/gortsplib/v5 v5.6.7
 	github.com/bluenviron/mediacommon/v2 v2.9.7
 	github.com/dop251/goja v0.0.0-20261019115134-f7f3edb84bee
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/ledongthuc/pdf v0.0.0-20261020125853-5e46805f718e
 	github.com/parquet-go/parquet-go v0.32.0
 	github.com/pion/rtp v1.10.5

@@ -17,6 +17,7 @@ import Stations from './Stations'
 import CallTypes from './CallTypes'
 import SettingsPage from './Settings'
 import Users from './Users'
+import Civil from '../Civil'
 import Ledger from './Ledger'
 import MapAdmin from './MapAdmin'
 import AdvisoryAdmin from './AdvisoryAdmin'
@@ -85,6 +86,7 @@ const GROUPS: Group[] = [
   ] },
   { id: 'people', label: 'People', icon: UsersIcon, tone: 'sky', pages: [
     { to: 'agencies', label: 'Agencies', icon: Landmark, admin: true },
+    { to:'civil', label:'Civil Service',icon:ScrollText,admin:false },
     { to: 'users', label: 'Users & positions', icon: UsersIcon, admin: true },
     { to: 'personnel', label: 'Personnel & crews', icon: HardHat, admin: false },
     { to: 'qualifications', label: 'Qualifications & teams', icon: BadgeCheck, admin: false },
@@ -174,6 +176,7 @@ export default function Admin() {
             <Route path="map" element={<MapAdmin view={view} />} />
             <Route path="settings" element={<SettingsPage view={view} />} />
             <Route path="integrations" element={<LasIntegrations />} />
+            <Route path="civil" element={<Civil manager />} />
             <Route path="users" element={<Users />} />
             <Route path="workstations" element={<Workstations />} />
             <Route path="ledger" element={views && !views.has('ledger') ? <NotGiven /> : <Ledger />} />

@@ -111,6 +111,7 @@ type Server struct {
 
 	// The training environment: a server of its own on its own ledger, for sessions signed in to train.
 	trainer    *trainer
+	civilStop  chan struct{}
 	isTraining bool
 	quit       chan struct{} // closed when a training environment is reset, ending its streams
 	player     *player
@@ -220,6 +221,10 @@ func (s *Server) applyIntegrations() {
 
 // Close stops the integrations and closes the training boards.
 func (s *Server) Close() {
+	if s.civilStop != nil {
+		close(s.civilStop)
+		s.civilStop = nil
+	}
 	if s.mailer != nil {
 		s.mailer.stop()
 	}
@@ -476,6 +481,7 @@ func (s *Server) routes() {
 	m.Handle("POST /api/ng911/eido", s.eidoPush())
 	m.Handle("POST /api/radio/events", s.radioPush())
 
+	s.civilRoutes()
 	s.handle("GET /api/state", auth.Viewer, s.state)
 	s.handle("GET /api/stream", auth.Viewer, s.stream)
 	s.handle("GET /api/incidents/{n}/recommend", auth.Viewer, s.recommend)
@@ -558,6 +564,7 @@ func (s *Server) routes() {
 	s.handle("GET /api/positions", auth.Supervisor, s.positions)
 
 	if s.Tiles != nil {
+		s.handle("GET /api/civil/tiles/{z}/{x}/{y}", auth.Process, s.tile)
 		s.handle("GET /api/tiles/{z}/{x}/{y}", auth.Viewer, s.tile)
 	}
 	if s.Maps != nil {
@@ -671,7 +678,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		// Nobody signs off with an NCIC or state request silently left behind: finish it or hand it over.
 		demo, _ := s.Auth.Demo()
-		if se, ok := s.Auth.Session(c.Value); ok && se.Username != demo.Username && !se.Training {
+		if se, ok := s.Auth.Session(c.Value); ok && se.Role != auth.Process && se.Username != demo.Username && !se.Training {
 			var open []*cad.Request
 			s.Eng.Read(func(st *cad.State) { open = st.SignOffBlockers(se.Username) })
 			if len(open) > 0 {

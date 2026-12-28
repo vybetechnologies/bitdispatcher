@@ -7,8 +7,22 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url)
+  if(e.request.method==='GET' && u.origin===self.location.origin && u.pathname.startsWith('/api/civil/tiles/')){
+    e.respondWith(caches.open('las-civil-basemap').then(async cache=>{
+      const saved=await cache.match(e.request)
+      if(saved)return saved
+      const response=await fetch(e.request)
+      if(response.ok){
+        const keys=await cache.keys()
+        if(keys.length>=400)await cache.delete(keys[0])
+        await cache.put(e.request,response.clone())
+      }
+      return response
+    }))
+    return
+  }
   if (e.request.method !== 'GET' || u.origin !== self.location.origin || u.pathname.startsWith('/api/') || u.pathname.startsWith('/manual')) return
-  const key = e.request.mode === 'navigate' ? './' : e.request
+  const key = e.request.mode === 'navigate' ? (u.pathname === '/civil.html' ? './civil.html' : './') : e.request
   e.respondWith(
     fetch(e.request)
       .then((r) => {
