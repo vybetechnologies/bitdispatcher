@@ -80,7 +80,7 @@ export function dispatchStyle(opts: { theme: Theme; base: string; online: boolea
   if (opts.online) {
     // Outside the recorded map: online tiles, fetched and cached by the server, deliberately muted so a
     // dispatcher can see at a glance where recorded data ends.
-    style.sources.online = { type: 'raster', tiles: [opts.base + 'api/tiles/{z}/{x}/{y}'], tileSize: 256, maxzoom: 19, attribution: opts.attribution || '© OpenStreetMap contributors' }
+    style.sources.online = { type: 'raster', tiles: [opts.base + 'api/tiles/{z}/{x}/{y}'], tileSize: 256, maxzoom: opts.attribution?.startsWith("USGS") ? 16 : 19, attribution: opts.attribution || '© OpenStreetMap contributors' }
     layers.push({ id: 'online', type: 'raster', source: 'online', paint: night ? { 'raster-saturation': -0.9, 'raster-brightness-max': 0.38, 'raster-contrast': 0.1 } : { 'raster-saturation': -0.7, 'raster-opacity': 0.75 } })
   }
   if (opts.photos) {

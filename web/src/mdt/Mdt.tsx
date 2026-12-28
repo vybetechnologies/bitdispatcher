@@ -41,7 +41,7 @@ export type MDTView = {
   callTypes?:{code:string;name:string;priority:number}[];dispositions?:string[]
   serverTime: string; unit: Unit; station?: Station; incident?: Incident; typeName?: string; summary?: string; partners: Unit[]; premises?: Premise[]
   emergency?: { key: string; raised: string; ackedBy?: string }; pending: Incident[]; statuses: string[]; bolos?: BOLO[]
-  settings: { agency: string; mapCenter: [number, number]; mapZoom: number; avlStaleSeconds: number; markOuts?: MarkOutType[] }
+  settings: { agency: string; mapAttribution?:string; mapCenter: [number, number]; mapZoom: number; avlStaleSeconds: number; markOuts?: MarkOutType[] }
   health: View['health']; placeViews?: boolean; messages?: UnitMessage[]; selfAttach?: boolean
   roster?: MemberBrief[]; staffing?: string[]; alarm?: string; cautions?: { id: string; name: string; note: string }[]; papers?: PaperFlag
 }
@@ -370,9 +370,9 @@ function MdtMap({ m, route, here, onWeather }: { m: MDTView; route: RouteView | 
   const marks = useRef<maplibregl.Marker[]>([])
   const recorded = !!m.health.map?.recorded
   const ph = photos && m.health.photos?.available
-  const style = useMemo(() => dispatchStyle({ theme: 'night', base: base(), online: m.health.tiles && !ph, recorded, attribution: '', photos: ph ? { attribution: m.health.photos!.attribution } : undefined }),
+  const style = useMemo(() => dispatchStyle({ theme: 'night', base: base(), online: m.health.tiles && !ph, recorded, attribution: m.settings.mapAttribution || '', photos: ph ? { attribution: m.health.photos!.attribution } : undefined }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [recorded, ph, m.health.tiles])
+    [recorded, ph, m.health.tiles,m.settings.mapAttribution])
   useEffect(() => {
     if (!box.current) return
     const mp = new maplibregl.Map({ container: box.current, style, center: [m.settings.mapCenter[1], m.settings.mapCenter[0]], zoom: m.settings.mapZoom, attributionControl: { compact: true }, dragRotate: false })

@@ -14,13 +14,13 @@ import (
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 )
 
-// Fixed public NWS scope: Cass ND and Clay MN county and forecast zones. No
+// Fixed public NWS scope: North Dakota and Clay MN county and forecast zones. No
 // officer location or CAD data leaves the server. County alerts often have no
 // polygon; use their official affected-zone boundaries, never an invented box.
-const weatherScope = "Cass County, ND / Clay County, MN"
-const weatherPath = "/alerts/active?zone=NDC017,MNC027,NDZ039,MNZ003"
+const weatherScope = "North Dakota / Clay County, MN"
+const weatherPath = "/alerts/active?area=ND,MN"
 
-var weatherZone = regexp.MustCompile(`^/zones/(county|forecast)/(NDC017|MNC027|NDZ039|MNZ003)$`)
+var weatherZone = regexp.MustCompile(`^/zones/(county|forecast)/(ND[CZ][0-9]{3}|MNC027|MNZ003)$`)
 
 type weatherProperties struct {
 	ID            string     `json:"id"`
@@ -90,6 +90,15 @@ func (c *weatherCache) fetch(ctx context.Context, path string, out any) error {
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
 }
+func inLASRegion(zones []string) bool {
+	const root = "https://api.weather.gov"
+	for _, z := range zones {
+		if len(z) > len(root) && z[:len(root)] == root && weatherZone.MatchString(z[len(root):]) {
+			return true
+		}
+	}
+	return false
+}
 func weatherActive(p weatherProperties, now time.Time) bool {
 	return p.Status == "Actual" && p.MessageType != "Cancel" && !p.Expires.IsZero() && p.Expires.After(now) && (p.Ends == nil || p.Ends.After(now)) && !p.Effective.After(now)
 }
@@ -112,7 +121,7 @@ func (c *weatherCache) get(now time.Time) weatherFeed {
 				c.zones = map[string]json.RawMessage{}
 			}
 			for _, f := range raw.Features {
-				if !weatherActive(f.Properties, now) {
+				if !inLASRegion(f.Properties.AffectedZones) || !weatherActive(f.Properties, now) {
 					continue
 				}
 				f.Type = "Feature"

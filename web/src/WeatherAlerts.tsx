@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Map as GLMap, GeoJSONSource } from 'maplibre-gl'
 import { CloudSnow } from 'lucide-react'
+import { lasRegion } from './lasRegion'
 import { api } from './api'
 
 export type WeatherProperties = { id: string; event: string; headline: string; description: string; instruction: string; severity: string; certainty: string; urgency: string; areaDesc: string; sent: string; effective: string; onset?: string; ends?: string; expires: string }
@@ -42,6 +43,10 @@ export default function WeatherAlerts({ map, ready, onAlerts }: { map: React.Ref
   useEffect(() => {
     const m = map.current
     if (!m || !ready) return
+    if (!m.getSource('las-region')) {
+      m.addSource('las-region',{type:'geojson',data:{type:'Feature',properties:{},geometry:lasRegion}})
+      m.addLayer({id:'las-region-line',type:'line',source:'las-region',maxzoom:11,paint:{'line-color':'#e8a628','line-width':2,'line-dasharray':[4,2]}})
+    }
     if (!m.getSource('las-weather')) {
       m.addSource('las-weather', { type:'geojson', data:{type:'FeatureCollection',features:[]} })
       // Insert below operational overlays so weather never hides roads/calls/routes.
@@ -76,9 +81,10 @@ export default function WeatherAlerts({ map, ready, onAlerts }: { map: React.Ref
   }
   return <div className="absolute bottom-10 left-2 z-10 max-w-[min(25rem,85%)] text-xs" aria-label="NWS weather alerts">
     <button className={`btn h-9 shadow-lg ${stale ? 'border-amber-500 text-amber-200' : alerts.length ? 'border-rose-500 text-rose-200' : 'text-sky-200'}`} aria-expanded={open} onClick={()=>setOpen(v=>!v)}><CloudSnow size={15} aria-hidden /> NWS {stale ? 'unavailable / stale' : !feed ? 'loading…' : `${alerts.length} alert${alerts.length===1?'':'s'}`}</button>
+    <button type="button" className="btn ml-1 h-9 shadow-lg" title="North Dakota and Clay County, Minnesota · approximate service boundary" onClick={()=>map.current?.fitBounds([[-104.06,45.93],[-96.16,49.01]],{padding:36,duration:450})}>LAS area</button>
     {open && <section className="panel mt-1 max-h-[45vh] space-y-2 overflow-y-auto rounded-lg bg-slate-950/95 p-3 shadow-xl">
-      <div className="flex items-center justify-between gap-2"><b>NWS · Cass / Clay</b><button className="btn h-7" onClick={()=>setOpen(false)}>Close</button></div>
-      <p className="text-slate-400">Cass County ND / Clay County MN · refreshes every minute</p>
+      <div className="flex items-center justify-between gap-2"><b>NWS · ND / Clay</b><button className="btn h-7" onClick={()=>setOpen(false)}>Close</button></div>
+      <p className="text-slate-400">North Dakota / Clay County MN · refreshes every minute</p>
       <label className="flex gap-2"><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)} /> Show affected areas · warning red, watch gold, advisory blue</label>
       <p role="status" className={stale?'text-amber-200':'text-slate-400'}>{stale ? 'Weather coverage is not current. Check NWS directly.' : !feed ? 'Connecting to NWS…' : alerts.length ? 'Select an alert to view its area and instructions.' : 'No active NWS alerts for this coverage area.'} {feed?.checked && `Last checked ${new Date(feed.checked).toLocaleTimeString()}.`}</p>
       {alerts.map(f=><article key={f.id} className="rounded border border-slate-700 p-2">

@@ -96,10 +96,11 @@ type MDTView struct {
 	Statuses     []string        `json:"statuses"`
 	BOLOs        []*cad.BOLO     `json:"bolos"` // active BOLOs for the unit's discipline
 	Settings     struct {
-		Agency    string     `json:"agency"`
-		MapCenter [2]float64 `json:"mapCenter"`
-		MapZoom   float64    `json:"mapZoom"`
-		AVLStale  int        `json:"avlStaleSeconds"`
+		Agency         string     `json:"agency"`
+		MapAttribution string     `json:"mapAttribution"`
+		MapCenter      [2]float64 `json:"mapCenter"`
+		MapZoom        float64    `json:"mapZoom"`
+		AVLStale       int        `json:"avlStaleSeconds"`
 		// MarkOuts are the mark-outs this unit may use.
 		MarkOuts []cad.MarkOutType `json:"markOuts"`
 	} `json:"settings"`
@@ -210,6 +211,7 @@ func (s *Server) mdt(w http.ResponseWriter, r *http.Request, se *auth.Session, a
 				v.CallTypes = append(v.CallTypes, MDTCallType{ct.Code, ct.Name, ct.Priority})
 			}
 		}
+		v.Settings.MapAttribution = st.Settings.MapAttribution
 		v.Settings.Agency, v.Settings.MapCenter, v.Settings.MapZoom, v.Settings.AVLStale = st.Settings.Agency, st.Settings.MapCenter, st.Settings.MapZoom, st.Settings.AVLStaleSeconds
 		v.Settings.MarkOuts = []cad.MarkOutType{}
 		d := st.Discipline(u)

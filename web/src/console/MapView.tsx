@@ -58,7 +58,7 @@ function style(view: View, theme: Theme, photos: boolean, threeD = false): mapli
     layers: [{ id: 'bg', type: 'background', paint: { 'background-color': rgbOf('--color-slate-950', '#0b0f17') } }],
   }
   if (view.health.tiles) {
-    s.sources.tiles = { type: 'raster', tiles: [base() + 'api/tiles/{z}/{x}/{y}'], tileSize: 256, maxzoom: 19, attribution: view.settings.mapAttribution || '' }
+    s.sources.tiles = { type: 'raster', tiles: [base() + 'api/tiles/{z}/{x}/{y}'], tileSize: 256, maxzoom: view.settings.mapAttribution?.startsWith("USGS") ? 16 : 19, attribution: view.settings.mapAttribution || '' }
     s.layers.push({ id: 'tiles', type: 'raster', source: 'tiles', paint: { 'raster-saturation': -0.35, 'raster-brightness-max': 0.92 } })
   }
   return s
@@ -146,6 +146,7 @@ export default function MapView({ view, rec, onCreateAt }: { view: View; rec: Re
       pitch: threeD ? 55 : 0,
       maxPitch: 70,
     })
+    if(!cam.current && view.settings.mapZoom===5.5 && view.settings.mapCenter[1]===-100.11) m.fitBounds([[-104.06,45.93],[-96.16,49.01]],{padding:36,duration:0})
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     m.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right')
     m.on('contextmenu', (e) => {

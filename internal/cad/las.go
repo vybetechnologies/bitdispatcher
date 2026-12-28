@@ -12,7 +12,10 @@ func LASSettings() Settings {
 	s.Security.MFA = "off"
 	s.Agency = "Lakes Area Security"
 	s.IncidentPrefix = "LAS"
-	s.MapCenter = [2]float64{46.8772, -96.7898}
+	s.MapCenter = [2]float64{47.49, -100.11}
+	s.MapZoom = 5.5
+	s.MapTiles = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}"
+	s.MapAttribution = "USGS The National Map"
 	s.Shift.TimeZone = "America/Chicago"
 	s.SignInNotice = "AUTHORIZED USE ONLY\nLakes Area Security Corporation\nPrivate security operations. Access and activity are recorded."
 	s.ORI, s.NCICMode, s.NCICAddr = "", "off", ""

@@ -79,7 +79,15 @@ func TestWeatherRouteRequiresSession(t *testing.T) {
 	}
 	c := login(t, ts, "admin", pw["admin"])
 	code, body := c.do("GET", "/api/weather/alerts", nil, true)
-	if code != 200 || !strings.Contains(string(body), "Cass County") {
+	if code != 200 || !strings.Contains(string(body), "North Dakota / Clay County") {
 		t.Fatal(code, string(body))
+	}
+}
+
+func TestLASWeatherRegion(t *testing.T) {
+	for zone, want := range map[string]bool{"county/NDC105": true, "forecast/NDZ001": true, "county/MNC027": true, "forecast/MNZ003": true, "county/MNC001": false, "forecast/MNZ001": false, "county/SDC001": false} {
+		if inLASRegion([]string{"https://api.weather.gov/zones/" + zone}) != want {
+			t.Error(zone)
+		}
 	}
 }
