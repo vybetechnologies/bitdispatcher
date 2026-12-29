@@ -71,9 +71,59 @@ def dispatch_request(words,confidence):
     if note:return 'desk-note',note[1]
     return None
 
+MONTHS='january february march april may june july august september october november december'.split()
+ORDINALS='first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split()
+NUMBERS={s:i for i,s in enumerate(SMALL)}
+NUMBERS.update({'oh':0})
+for i in range(20,100):
+    NUMBERS[TENS[i//10]+(' '+DIGITS[i%10] if i%10 else '')]=i
+
+def spoken_date(parts):
+    if not parts or parts[0] not in MONTHS:return None
+    month=MONTHS.index(parts[0])+1
+    rest=parts[1:]
+    if rest[:1]==['the']:rest=rest[1:]
+    for size in (1,2):
+        day=' '.join(rest[:size])
+        if day in ORDINALS:d=ORDINALS.index(day)+1
+        elif day=='thirtieth':d=30
+        elif size==2 and len(rest)>1 and rest[0] in ('twenty','thirty') and rest[1] in ORDINALS[:9]:
+            d=NUMBERS[rest[0]]+ORDINALS.index(rest[1])+1
+        elif re.fullmatch(r'\d{1,2}(st|nd|rd|th)?',day):d=int(re.match(r'\d+',day)[0])
+        else:d=NUMBERS.get(day,0)
+        if not 1<=d<=31:continue
+        year=rest[size:]
+        if year[:2]==['two','thousand']:
+            tail=year[2:]
+            if tail[:1]==['and']:tail=tail[1:]
+            y=2000+NUMBERS.get(' '.join(tail),-2000) if tail else 2000
+        elif year[:1] in (['nineteen'],['twenty']):
+            tail=year[1:]
+            if tail[:1] in (['oh'],['zero']):tail=tail[1:]
+            y=NUMBERS[year[0]]*100+NUMBERS.get(' '.join(tail),-2000)
+        else:
+            digits=''.join(str(NUMBERS.get(p,p)) for p in year)
+            if not digits.isdigit() or len(digits)!=4:continue
+            y=int(digits)
+        if 1900<=y<=2099:return [str(y),str(month),str(d)]
+    return None
+
+def person_followup(words):
+    text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+    text=re.sub(r'^(?:central )?(?:run |check )?(?:a )?(?:person |name is |name )?', '',text)
+    text=re.sub(r' (?:date of birth|birth date|d o b|dob|born)(?: is)? ', ' ',text)
+    tokens=text.split()
+    for i in range(2,min(len(tokens),5)):
+        if not all(w.isalpha() and len(w)<=30 for w in tokens[:i]):continue
+        date=birth_date(' '.join(tokens[i:]))
+        if date:return 'records-start',dict(kind='person',name=' '.join(tokens[:i]),dob=date)
+    if birth_date(text) or not text:return 'retry-name',{}
+    return 'retry-date',{}
+
 def birth_date(text):
     from datetime import date
     parts=text.split()
+    parts=spoken_date(parts) or parts
     try:
         if len(parts)==3 and all(p.isdigit() for p in parts):
             if len(parts[0])==4:y,m,d=parts
@@ -205,6 +255,7 @@ class Bridge:
         self.seq=0
         self.pending={}
         self.text_seen={}
+        self.prompts={}
         self.decoding=set()
         self.audio={}
         self.local_tasks=set()
@@ -250,6 +301,19 @@ class Bridge:
             finally:
                 self.seq+=1
                 await self.ws.send(json.dumps(dict(command='stop_stream',seq=self.seq,stream_id=sid,**({'username':to} if direct else {'channel':self.channel}))))
+    def followup(self,sender,direct,words,confidence):
+        key=(sender,direct)
+        if self.mode!='live' or self.prompts.get(key,0)<=time.monotonic():
+            self.prompts.pop(key,None)
+            return None
+        text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+        if text in ('cancel','cancel check','central cancel','central cancel check'):
+            return 'records-cancel',{}
+        if command(text,1) not in (None,'unclear') or dispatch_request(text,1):return None
+        if re.match(r'^central (?:run |check )?(?:plate|vehicle|tag|north dakota|minnesota|nd |mn )',text):return None
+        if confidence<.30:return 'retry-both',{}
+        return person_followup(text)
+
     def receive(self,m):
         cmd=m.get('command')
         if not cmd and m.get('seq') in self.pending:
@@ -265,8 +329,9 @@ class Bridge:
             key=(sender,direct,mid)
             if key in self.text_seen or self.queue.full():return
             text=m.get('text','').strip()
-            if not text or len(text)>200 or (not direct and not re.match(r'^central\b',text,re.I)):return
-            req=record_request(text if text.lower().startswith('central') else 'central '+text,1)
+            req=self.followup(sender,direct,text,1) if text and len(text)<=200 else None
+            if not text or len(text)>200 or (not req and not direct and not re.match(r'^central\b',text,re.I)):return
+            req=req or record_request(text if text.lower().startswith('central') else 'central '+text,1)
             if not req:
                 if not re.search(r'\b(run|check|plate|person|records)\b',text,re.I):return
                 req=('records-help',{})
@@ -327,8 +392,13 @@ class Bridge:
                 return
         if m.get('sender')!=sender:return
         if direct and self.mode=='shadow' and sender in ('admin','dylan.sebesta') and not check:return
-        self.streams.pop(sid)
         text=m.get('text','').strip()
+        follow=self.followup(sender,direct,text,float(m.get('confidence',0)))
+        if follow and follow[0].startswith('retry-') and (sid in self.audio or (sid,ts) in self.decoding):return
+        self.streams.pop(sid)
+        if follow and not self.queue.full():
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,follow[1],'',sender,follow[0],''))
+            return
         match=re.fullmatch(r'(.+?)\s+at\s+(.+)',text,re.I)
         words,claimed=parse_identity(match[1] if match else text)
         code=command(words,float(m.get('confidence',0)))
@@ -373,8 +443,9 @@ class Bridge:
                 # Decode the authenticated audio stream itself, never an unrelated
                 # transcript. A separate confirmation is required for each lookup.
                 raw,score=await asyncio.to_thread(recognize,packets)
+                record=self.followup(original[0],original[2],raw,score)
                 if original[2] and not raw.startswith('central '):raw='central '+raw
-                if raw.startswith('central ') and score>=.45:
+                if not record and raw.startswith('central ') and score>=.45:
                     draft=record_request(raw,1)
                     if draft and draft[0] in ('records-start','records-person','records-plate','records-help'):record=draft
                     elif draft and score>=.92 and raw in ('central confirm check','central confirmed check','central cancel check','central cancel'):
@@ -466,8 +537,19 @@ class Bridge:
                         await self.speak(sender,reply,True)
                         logging.warning('Simulation: private test sent to stream origin')
                     continue
+                prompt=(sender,direct)
+                if code.startswith('retry-'):
+                    if self.mode=='live' and self.prompts.get(prompt,0)>time.monotonic():
+                        reason={'retry-name':'I missed the name.','retry-date':'I missed the birth date.','retry-both':'I could not verify the details.'}[code]
+                        await self.speak(sender,reason+' Repeat the full name and eight digits, month, day, year.',direct)
+                    continue
+                if code.startswith('records-'):self.prompts.pop(prompt,None)
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
+                if code=='records-person' and self.mode=='live' and res.get('live') is True and 'eight digits' in text:
+                    await self.speak(sender,'Go ahead. Full name, then eight digits. Month, day, year.',direct)
+                    self.prompts[prompt]=time.monotonic()+45
+                    continue
                 if code.startswith('desk-'):
                     if res.get('briefing') is True or self.mode=='live' and res.get('live') is True:
                         await self.speak(sender,text,direct)
@@ -503,6 +585,7 @@ class Bridge:
                     self.streams.clear()
                     self.audio.clear()
                     self.last.clear()
+                    self.prompts.clear()
                     while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
                 for row in result['messages']:

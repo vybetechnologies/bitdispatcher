@@ -73,6 +73,49 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(row[3])
         self.assertEqual(row[4]['dob'],'1980-02-03')
 
+    async def test_person_followup(self):
+        from unittest.mock import AsyncMock
+        from bridge import person_followup
+        import time
+        for date in ('zero two zero three one nine eight zero','02/03/1980','february third nineteen eighty','february 3rd 1980'):
+            self.assertEqual(person_followup('Jane Doe '+date),('records-start',dict(kind='person',name='jane doe',dob='1980-02-03')))
+        self.assertEqual(person_followup('Jane Doe February thirtieth nineteen eighty')[0],'retry-date')
+        self.assertEqual(person_followup('02 03 1980')[0],'retry-name')
+        b=self.b
+        b.mode='live'
+        b.speak=AsyncMock()
+        requests=[]
+        def cad(path,data):
+            requests.append(data)
+            return dict(live=True,reply='Central. Say Central, person, full name, date of birth, then eight digits. Month, day, year.' if data['Code']=='records-person' else 'Confirm check.')
+        b.cad=cad
+        async def send(i,words):
+            b.receive(dict(command='on_stream_start',channel='Test',stream_id=i,codec='opus',**{'from':'admin'}))
+            b.audio_packet(struct.pack('!BII',1,i,1)+b'frame')
+            with patch('listen.recognize',return_value=(words,.92)):
+                b.receive(dict(command='on_stream_stop',stream_id=i))
+                await asyncio.gather(*b.local_tasks)
+            async with asyncio.timeout(2):
+                while b.speak.await_count<i:await asyncio.sleep(.01)
+        task=asyncio.create_task(b.radio())
+        try:
+            await send(1,'central run person')
+            self.assertIsNone(b.followup('dylan.sebesta',False,'Jane Doe 02031980',1))
+            self.assertIsNone(b.followup('admin',True,'Jane Doe 02031980',1))
+            self.assertIsNone(b.followup('admin',False,'central officer down',1))
+            await send(2,'jane doe')
+            self.assertEqual(len(requests),1)
+            await send(3,'jane doe zero two zero three one nine eight zero')
+            self.assertEqual(requests[-1]['Query'],dict(kind='person',name='jane doe',dob='1980-02-03'))
+            self.assertEqual(requests[-1]['Code'],'records-start')
+            self.assertFalse(requests[-1]['Direct'])
+            self.assertNotIn(('admin',False),b.prompts)
+            b.prompts['admin',False]=time.monotonic()-1
+            self.assertIsNone(b.followup('admin',False,'Jane Doe 02031980',1))
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
     def test_dispatch(self):
         from bridge import dispatch_request
         self.assertEqual(dispatch_request('Central, my status.',.98),('desk-status',''))
