@@ -1,3 +1,4 @@
+import Central from './Central'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { api, errText } from '../api'
@@ -17,6 +18,7 @@ export default function LasIntegrations() {
     } catch (e) { toast.error(errText(e)) }
   }
   return <Page title="Connections" intro="Private-security connections for Lakes Area Security.">
+    <Central />
     <section className="panel space-y-3 rounded-lg p-4 text-sm">
       <h2 className="font-semibold">BitVoice — company phone system</h2>
       <p>Connect only an authorized company phone system. A new DID, trunk, hosting and provider setup are separate work. Saving this connection does not provision a number or port the company's existing number.</p>

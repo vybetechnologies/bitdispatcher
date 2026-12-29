@@ -19,6 +19,7 @@ func restrictedLASPath(path string) bool {
 }
 
 func (s *Server) lasRoutes() {
+	s.centralRoutes()
 	s.citationRoutes()
 	s.desktopRoutes()
 	s.lasPublicRoutes()

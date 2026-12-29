@@ -55,7 +55,7 @@ func (e *Engine) AutoDispatchDue(now time.Time) []string {
 		wait := s.AutoDispatchWait()
 		for _, in := range s.Incidents {
 			ct := s.CallTypes[in.Type]
-			if ct == nil || !ct.AutoDispatch || in.Status != Pending || len(in.Units) > 0 || in.Priority < 3 || now.Sub(in.Created) < wait {
+			if in.CreatedBy == "Central" || ct == nil || !ct.AutoDispatch || in.Status != Pending || len(in.Units) > 0 || in.Priority < 3 || now.Sub(in.Created) < wait {
 				continue
 			}
 			if slices.ContainsFunc(in.Timeline, func(t Entry) bool { return t.Kind == "auto-dispatch" }) {

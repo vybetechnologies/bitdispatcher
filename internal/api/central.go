@@ -1,0 +1,379 @@
+package api
+
+import (
+	"crypto/subtle"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"github.com/biodream-llc/bitdispatcher/internal/auth"
+	"github.com/biodream-llc/bitdispatcher/internal/cad"
+	"github.com/biodream-llc/bitdispatcher/internal/ng911"
+	"log/slog"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed central_codes.json
+var centralBook []byte
+
+type centralSite struct {
+	Address  string
+	Lat, Lon float64
+	Units    []string
+}
+type centralConfig struct {
+	Mode     string
+	Channel  string
+	Accounts map[string]string // authenticated Zello username -> CAD account
+	Sites    []centralSite
+}
+type centralDesk struct {
+	sync.Mutex
+	config      centralConfig
+	codes       map[string]string
+	lastRadio   time.Time
+	lastSpeech  time.Time
+	lastPreview string
+	seen        map[string]bool
+}
+
+var centralID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,96}$")
+var dangerWords = regexp.MustCompile("(?i)\\b(shoot\\w*|gun\\w*|weapon\\w*|knife|blood|bleeding|injur\\w*|fire|fight\\w*|assault\\w*|threat\\w*|attack\\w*|emergency|ambulance|medical|unconscious|overdose|danger\\w*|suicid\\w*|breaking in|robbery|bomb|help me)\\b")
+
+const centralGreeting = "Central Dispatch. This is the automated dispatcher for Lakes Area Security. If this is an emergency, call nine one one now. What is the address where you need security?"
+
+func centralSpell(id string) string {
+	alphabet := strings.Fields("Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima Mike November Oscar Papa Quebec Romeo Sierra Tango Uniform Victor Whiskey X-ray Yankee Zulu")
+	var words []string
+	for _, v := range strings.ToUpper(id) {
+		if v >= 'A' && v <= 'Z' {
+			words = append(words, alphabet[v-'A'])
+		} else if v >= '0' && v <= '9' {
+			words = append(words, []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}[v-'0'])
+		}
+	}
+	return strings.Join(words, " ")
+}
+func centralAddress(v string) string { return strings.ToUpper(strings.Join(strings.Fields(v), " ")) }
+func (s *Server) centralRoutes() {
+	if s.isTraining || s.DataDir == "" {
+		return
+	}
+	d := &centralDesk{config: centralConfig{Mode: "off"}, seen: map[string]bool{}}
+	if json.Unmarshal(centralBook, &d.codes) != nil {
+		panic("invalid Central codebook")
+	}
+	file := filepath.Join(s.DataDir, "central.json")
+	if b, err := os.ReadFile(file); err == nil {
+		var c centralConfig
+		if json.Unmarshal(b, &c) == nil {
+			d.config = c
+		}
+	}
+	phone, radio := os.Getenv("LAS_CENTRAL_VAPI"), os.Getenv("LAS_CENTRAL_RADIO")
+	fallback := os.Getenv("LAS_CENTRAL_TRANSFER")
+	ready := len(phone) >= 32 && len(radio) >= 32 && phone != radio && regexp.MustCompile("^\\+1[0-9]{10}$").MatchString(fallback)
+	s.handle("GET /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, _ cad.Actor) {
+		d.Lock()
+		defer d.Unlock()
+		suffix := ""
+		if len(fallback) >= 4 {
+			suffix = fallback[len(fallback)-4:]
+		}
+		writeJSON(w, 200, map[string]any{"config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
+	})
+	s.handle("PUT /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, a cad.Actor) {
+		var c centralConfig
+		if !readJSON(w, r, &c) {
+			return
+		}
+		if !slices.Contains([]string{"off", "shadow", "live"}, c.Mode) || len(c.Accounts) > 200 || len(c.Sites) > 2000 {
+			fail(w, 400, "Check Central settings")
+			return
+		}
+		d.Lock()
+		defer d.Unlock()
+		if c.Mode == "live" && (!ready || c.Channel != d.config.Channel || !maps.Equal(c.Accounts, d.config.Accounts) || time.Since(d.lastSpeech) > 10*time.Minute || time.Since(d.lastRadio) > 15*time.Second || len(c.Accounts) == 0 || c.Channel == "") {
+			fail(w, 409, "Save in simulation, transmit a recognized code through the mapped channel and verify the fallback first.")
+			return
+		}
+		used := map[string]bool{}
+		if c.Mode != "off" {
+			for z, name := range c.Accounts {
+				if strings.TrimSpace(z) == "" || name == "" || used[name] || s.Auth.MDTUnitFor(name) == "" {
+					fail(w, 400, "Each radio must map to a distinct CAD user with a bound unit.")
+					return
+				}
+				used[name] = true
+			}
+			sites := map[string]bool{}
+			for _, v := range c.Sites {
+				key := centralAddress(v.Address)
+				if key == "" || sites[key] || v.Lat < 45 || v.Lat > 50 || v.Lon < -105 || v.Lon > -95 || len(v.Units) == 0 {
+					fail(w, 400, "Use unique covered addresses with local coordinates and eligible units.")
+					return
+				}
+				sites[key] = true
+			}
+		}
+		raw, _ := json.Marshal(c)
+		if os.WriteFile(file+".new", raw, 0600) != nil || os.Rename(file+".new", file) != nil {
+			fail(w, 500, "Could not save Central")
+			return
+		}
+		if c.Mode == "off" || c.Channel != d.config.Channel || !maps.Equal(c.Accounts, d.config.Accounts) {
+			d.lastSpeech = time.Time{}
+			d.lastPreview = ""
+			d.lastRadio = time.Time{}
+		}
+		d.config = c
+		slog.Info("Central settings updated", "by", a.User, "mode", c.Mode)
+		writeJSON(w, 200, c)
+	})
+	protect := func(token string, h func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if len(token) < 32 || phone == radio || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+				fail(w, 403, "Unavailable")
+				return
+			}
+			d.Lock()
+			defer d.Unlock()
+			if d.config.Mode != "shadow" && d.config.Mode != "live" {
+				fail(w, 503, "Central offline. Transfer to staff.")
+				return
+			}
+			h(w, r)
+		}
+	}
+	s.mux.HandleFunc("POST /api/central/vapi", protect(phone, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Message struct {
+				Call         struct{ ID string }
+				ToolCallList []struct {
+					ID       string
+					Function struct {
+						Name      string
+						Arguments json.RawMessage
+					}
+				}
+			}
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		m := req.Message
+		if !centralID.MatchString(m.Call.ID) || len(m.ToolCallList) != 1 {
+			fail(w, 400, "One call at a time")
+			return
+		}
+		t := m.ToolCallList[0]
+		var args centralCall
+		raw := t.Function.Arguments
+		var encoded string
+		if json.Unmarshal(raw, &encoded) == nil {
+			raw = []byte(encoded)
+		}
+		result := "Transfer to staff immediately. Do not promise dispatch."
+		if t.Function.Name == "submit_call" && json.Unmarshal(raw, &args) == nil {
+			result = d.take(s, m.Call.ID, args)
+		}
+		writeJSON(w, 200, map[string]any{"results": []map[string]string{{"toolCallId": t.ID, "result": result}}})
+	}))
+	s.mux.HandleFunc("POST /api/central/radio", protect(radio, func(w http.ResponseWriter, r *http.Request) {
+		var x struct {
+			ID, Channel, Sender, Code, Place, Claimed string
+			At                                        int64
+		}
+		if !readJSON(w, r, &x) {
+			return
+		}
+		if x.Channel == "" || x.Channel != d.config.Channel || !centralID.MatchString(x.ID) || time.Now().Unix()-x.At > 45 || x.At > time.Now().Unix()+5 || len(x.Place) > 180 {
+			fail(w, 400, "Invalid transmission")
+			return
+		}
+		unit := s.Auth.MDTUnitFor(d.config.Accounts[x.Sender])
+		if x.Sender == "" || unit == "" {
+			fail(w, 403, "Unmapped radio")
+			return
+		}
+		if x.Claimed != "" && x.Claimed != unit && x.Code != "10-31" && x.Code != "10-57" {
+			writeJSON(w, 200, map[string]any{"reply": "Central. Unit mismatch. Check your radio assignment.", "live": d.config.Mode == "live"})
+			return
+		}
+		msg := d.respond(s, x.ID, unit, x.Code, x.Place)
+		if d.config.Mode == "shadow" {
+			d.lastPreview = unit + " · " + x.Code + " · " + msg
+			if d.codes[x.Code] != "" {
+				d.lastSpeech = time.Now()
+			}
+		}
+		writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live"})
+	}))
+	s.mux.HandleFunc("POST /api/central/poll", protect(radio, func(w http.ResponseWriter, r *http.Request) {
+		var x struct{ Channel string }
+		if !readJSON(w, r, &x) {
+			return
+		}
+		if x.Channel == "" || x.Channel != d.config.Channel {
+			fail(w, 403, "Channel mismatch")
+			return
+		}
+		d.lastRadio = time.Now()
+		messages := []map[string]string{}
+		if d.config.Mode == "live" {
+			for sender, name := range d.config.Accounts {
+				id := s.Auth.MDTUnitFor(name)
+				if id == "" {
+					continue
+				}
+				s.Eng.Read(func(st *cad.State) {
+					u := st.Units[id]
+					if u == nil || u.Status != cad.Dispatched {
+						return
+					}
+					j := st.Incidents[u.Incident]
+					if j == nil {
+						return
+					}
+					for _, a := range j.Units {
+						if a.Unit != id || !a.Cleared.IsZero() || !a.Acked.IsZero() {
+							continue
+						}
+						age := time.Since(a.Dispatched)
+						if age < 0 || age > 3*time.Minute {
+							continue
+						}
+						key := fmt.Sprintf("%s-%s-%d", id, j.Number, a.Dispatched.UnixNano())
+						if age > 90*time.Second {
+							if !d.seen[key] {
+								d.seen[key] = true
+								go centralNotice(s, "Unacknowledged dispatch "+j.Number)
+							}
+							continue
+						}
+						messages = append(messages, map[string]string{"id": key, "to": sender, "text": centralSpell(id) + ", Central. New assignment. Check your terminal and acknowledge."})
+					}
+				})
+			}
+		}
+		writeJSON(w, 200, map[string]any{"messages": messages, "mode": d.config.Mode})
+	}))
+}
+
+type centralCall struct {
+	Address, Name, Callback, Summary, Kind string
+	Confirmed, Safe                        bool
+}
+
+func centralNotice(s *Server, subject string) {
+	slog.Warn("Central handoff", "event", subject)
+	if s.mailer == nil {
+		return
+	}
+	for _, u := range s.Auth.List() {
+		if !u.Disabled && !u.Demo && u.Notify && u.Email != "" && auth.AtLeast(u.Role, auth.Supervisor) {
+			s.mailer.enqueue(u.Email, subject, "Central needs dispatcher review. Open https://cad.lakesareasecurity.com")
+		}
+	}
+}
+func (d *centralDesk) take(s *Server, id string, x centralCall) string {
+	urgent := !x.Safe || x.Kind == "emergency" || dangerWords.MatchString(x.Summary)
+	if d.config.Mode != "live" {
+		d.lastPreview = "Phone intake received in simulation. No incident created."
+		return "Simulation only. No dispatch. Transfer to staff."
+	}
+	if len(x.Address) > 240 || len(x.Callback) > 40 || len(x.Summary) > 1800 || len(x.Name) > 120 || strings.TrimSpace(x.Summary) == "" {
+		return "Transfer to staff. No CAD confirmation."
+	}
+	n := cad.NewIncident{Type: "OTHER", Priority: 3, Location: &ng911.Location{Address: x.Address}, Caller: &cad.Caller{Name: x.Name, Callback: x.Callback}, Narrative: "Central telephone intake · " + x.Summary}
+	allow := map[string]bool{}
+	if urgent {
+		n.Priority = 1
+	} else if x.Kind == "patrol" && x.Confirmed && x.Callback != "" && time.Since(d.lastRadio) < 15*time.Second {
+		for _, site := range d.config.Sites {
+			if centralAddress(site.Address) != centralAddress(x.Address) {
+				continue
+			}
+			n.Type = "PATROL"
+			n.Priority = 4
+			n.LocVerified = true
+			n.Location = &ng911.Location{Address: site.Address, Lat: &site.Lat, Lon: &site.Lon}
+			for _, account := range d.config.Accounts {
+				unit := s.Auth.MDTUnitFor(account)
+				if unit != "" && slices.Contains(site.Units, unit) {
+					allow[unit] = true
+				}
+			}
+			break
+		}
+	}
+	number, unit, err := s.Eng.CentralIntake(id, n, allow)
+	if err == nil && unit != "" {
+		return "A security unit was assigned. Arrival and acknowledgment are not confirmed. Do not give an ETA."
+	}
+	if number != "" && !urgent {
+		assigned := false
+		s.Eng.Read(func(st *cad.State) {
+			if j := st.Incidents[number]; j != nil && j.Status == cad.Active && j.CreatedBy == "Central" {
+				assigned = true
+			}
+		})
+		if assigned {
+			return "Security assignment recorded. Do not give an ETA."
+		}
+	}
+	if !d.seen["call-"+id] {
+		d.seen["call-"+id] = true
+		centralNotice(s, "Review phone call "+number)
+	}
+	if urgent {
+		return "Tell the caller to call 911 immediately for danger or medical emergencies. LAS is private security. Offer immediate staff transfer. Never claim public responders were sent."
+	}
+	return "Transfer to staff. No confirmed assignment."
+}
+func (d *centralDesk) respond(s *Server, id, unit, code, place string) string {
+	prefix := centralSpell(unit) + ", Central. "
+	if code == "unclear" && d.config.Mode == "live" {
+		return prefix + "Say again. No action taken."
+	}
+	if d.codes[code] == "" {
+		return prefix + "Say again using a single ten code."
+	}
+	if d.config.Mode != "live" {
+		return "Simulation only. " + d.codes[code]
+	}
+	switch code {
+	case "10-45", "10-55", "10-90":
+		centralNotice(s, unit+" "+code+" "+d.codes[code])
+		return prefix + "Request logged. Contact the duty supervisor directly. No response confirmed."
+	case "10-36":
+		loc, err := time.LoadLocation("America/Chicago")
+		if err == nil {
+			return prefix + time.Now().In(loc).Format("15 04") + " Central time."
+		}
+	case "10-09", "10-68":
+		msg := "No active assignment."
+		s.Eng.Read(func(st *cad.State) {
+			if u := st.Units[unit]; u != nil && u.Incident != "" {
+				msg = "Assignment " + u.Incident + ". Review your terminal."
+			}
+		})
+		return prefix + msg
+	case "10-01", "10-02", "10-11", "10-23":
+		return prefix + "Ten four."
+	}
+	reply, err := s.Eng.CentralRadio(id, unit, code, place)
+	if err == nil {
+		return prefix + reply
+	}
+	centralNotice(s, unit+" "+code+" needs review")
+	return prefix + "Contact the duty supervisor. No automatic change confirmed."
+}

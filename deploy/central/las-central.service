@@ -1,0 +1,26 @@
+[Unit]
+Description=LAS Central Zello Work connector
+After=network-online.target las-cad.service
+Wants=network-online.target
+ConditionPathExists=/etc/las-cad/zello.env
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/las-central
+EnvironmentFile=/etc/las-cad/central-radio.env
+EnvironmentFile=/etc/las-cad/zello.env
+ExecStart=/usr/bin/python3 -B /opt/las-central/bridge.py
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=160M
+
+[Install]
+WantedBy=multi-user.target

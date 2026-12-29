@@ -1,0 +1,58 @@
+import asyncio
+import base64
+import json
+import os
+import struct
+import unittest
+from unittest.mock import patch
+from bridge import Bridge, command, voice, parse_identity
+
+class TestCentral(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.b=Bridge({'ZELLO_USERNAME':'central','ZELLO_CHANNEL':'Test'})
+    def test_codes(self):
+        for phrase,expect in [('Central, ten four','10-04'),('Central ten seventy seven','10-77'),
+            ('Central, 10-91','10-91'),('Central, ten ninety two','10-92'),
+            ('Central 10-08','10-08'),('Central 10-1000','10-1000'),
+            ('Central ten thirty one','10-31'),('Central on scene','10-97'),
+            ('Central not on scene','unclear'),('Central, 10-07 10-08','unclear'),
+            ('unrelated talk about Central',None)]:
+            self.assertEqual(command(phrase,0.99),expect)
+        self.assertEqual(command('Central 10-98',0.6),'unclear')
+    def test_alphabet(self):
+        for text in ('Central, 12 Alpha 1901, ten four', 'one two alpha one nine zero one Central ten four'):
+            self.assertEqual(parse_identity(text),('central ten four','12-A-1901'))
+    def test_authentication(self):
+        b=self.b
+        start={'command':'on_stream_start','stream_id':1,'channel':'Test','from':'officer'}
+        tx={'command':'on_transcription','stream_id':1,'text':'Central 10-92 at Test Street','sender':'officer','confidence':0.98}
+        for change in [{'sender':'fake'},{'truncated':True}]:
+            b.receive(start);b.receive({**tx,**change});self.assertTrue(b.queue.empty())
+        b.receive({**start,'channel':'Other'});b.receive(tx);self.assertTrue(b.queue.empty())
+        b.receive(start);b.receive(tx);b.receive(tx)
+        self.assertEqual(b.queue.qsize(),1)
+        self.assertEqual(b.queue.get_nowait()[4:],('officer','10-92','Test Street'))
+    async def test_private_audio(self):
+        b=self.b
+        events=[]
+        class WS:
+            async def send(self,item):
+                if isinstance(item,str):
+                    data=json.loads(item);events.append(data)
+                    if data['command']=='start_stream':
+                        b.receive({'seq':data['seq'],'success':True,'stream_id':101})
+                else:events.append(item)
+        b.ws=WS();b.online.set()
+        with patch('bridge.voice',return_value=[b'frame']):
+            await b.speak('officer','Central ten four')
+        self.assertEqual(events[0]['for'],'officer')
+        self.assertEqual(struct.unpack('<HBB',base64.b64decode(events[0]['codec_header'])),(16000,1,20))
+        self.assertEqual(events[1],struct.pack('!BII',1,101,0)+b'frame')
+        self.assertEqual(events[2]['command'],'stop_stream')
+    @unittest.skipUnless(os.getenv('CENTRAL_AUDIO_TEST'),'Requires Linux speech runtime')
+    def test_audio(self):
+        frames=voice('One two Alpha one nine zero one, Central. Ten four.')
+        self.assertGreater(len(frames),60)
+        self.assertTrue(all(0<len(f)<1500 for f in frames))
+
+if __name__=='__main__':unittest.main()

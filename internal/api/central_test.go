@@ -1,0 +1,62 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"github.com/biodream-llc/bitdispatcher/internal/cad"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCentralRouting(t *testing.T) {
+	var codes map[string]string
+	if json.Unmarshal(centralBook, &codes) != nil || len(codes) != 97 || codes["10-77"] != "Enroute" || codes["10-97"] != "Arrived at Scene" || codes["10-93"] != "" {
+		t.Fatal("codebook")
+	}
+	if centralSpell("12-A-1901") != "one two Alpha one nine zero one" {
+		t.Fatal("radio alphabet")
+	}
+	_, s, _ := newServer(t)
+	s.DataDir = t.TempDir()
+	t.Setenv("LAS_CENTRAL_VAPI", strings.Repeat("V", 32))
+	t.Setenv("LAS_CENTRAL_RADIO", strings.Repeat("R", 32))
+	if err := os.WriteFile(filepath.Join(s.DataDir, "central.json"), []byte(`{"Mode":"live","Channel":"LAS"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.centralRoutes()
+	post := func(path, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/central/"+path, bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat(token, 32))
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w
+	}
+	body := `{"message":{"call":{"id":"fixture"},"toolCallList":[{"id":"tool","function":{"name":"submit_call","arguments":{"address":"Test","summary":"Gun reported","safe":true,"confirmed":true,"kind":"patrol"}}}]}}`
+	if post("vapi", "R", body).Code != 403 {
+		t.Fatal("radio key on phone")
+	}
+	for range 2 {
+		w := post("vapi", "V", body)
+		if !strings.Contains(w.Body.String(), "911") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	s.Eng.Read(func(st *cad.State) {
+		if len(st.Incidents) != 1 {
+			t.Fatal("duplicate")
+		}
+		for _, j := range st.Incidents {
+			if j.Priority != 1 || len(j.Units) != 0 {
+				t.Fatal("urgent call")
+			}
+		}
+	})
+	x, _ := json.Marshal(map[string]any{"Sender": "unknown", "Channel": "LAS", "Code": "10-08", "ID": "msg", "At": time.Now().Unix()})
+	if post("radio", "R", string(x)).Code != 403 {
+		t.Fatal("unmapped")
+	}
+}

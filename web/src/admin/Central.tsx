@@ -1,0 +1,297 @@
+import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { api, errText } from '../api'
+
+type Site = { Address: string; Lat: number; Lon: number; Units: string[] }
+type Config = {
+  Mode: string
+  Channel: string
+  Accounts: Record<string, string> | null
+  Sites: Site[] | null
+}
+type Desk = {
+  config: Config
+  codes: Record<string, string>
+  greeting: string
+  preview?: string
+  speechVerified: boolean
+  radioOnline: boolean
+  configured: boolean
+  fallback: string
+}
+export default function Central() {
+  const [desk, set] = useState<Desk>()
+  const [accounts, setAccounts] = useState<string[][]>([])
+  const [sites, setSites] = useState<Site[]>([])
+  const [channel, setChannel] = useState('')
+  const [filter, search] = useState('')
+  const [error, report] = useState('')
+  const [busy, lock] = useState(false)
+  const refresh = async (initial = false) => {
+    try {
+      const d = await api.get<Desk>('/admin/central')
+      if (initial) {
+        setAccounts(Object.entries(d.config.Accounts || {}))
+        setSites(d.config.Sites || [])
+        setChannel(d.config.Channel)
+      }
+      set(d)
+      report('')
+    } catch (e) {
+      report(errText(e))
+    }
+  }
+  useEffect(() => {
+    void refresh(true)
+  }, [])
+  async function save(Mode: string) {
+    if (!desk || busy) return
+    if (
+      Mode === 'live' &&
+      !window.confirm(
+        'Enable live CAD writes and eligible automatic patrol dispatch? Confirm the transfer number, on-duty coverage and radio mappings have been tested.',
+      )
+    )
+      return
+    lock(true)
+    try {
+      if (
+        Mode !== 'off' &&
+        (accounts.some(([z, u]) => !z.trim() || !u.trim()) ||
+          new Set(accounts.map((a) => a[0].trim())).size !== accounts.length)
+      )
+        throw Error(
+          'Enter a unique Zello account and CAD username for each row.',
+        )
+      const config: Config =
+        Mode === 'off'
+          ? { ...desk.config, Mode }
+          : {
+              Mode,
+              Channel: channel.trim(),
+              Accounts: Object.fromEntries(
+                accounts.map(([z, u]) => [z.trim(), u.trim().toLowerCase()]),
+              ),
+              Sites: sites.map((s) => ({
+                ...s,
+                Units: s.Units.map((x) => x.trim().toUpperCase()).filter(
+                  Boolean,
+                ),
+              })),
+            }
+      await api.put('/admin/central', config)
+      toast.success('Central settings saved')
+      await refresh(Mode !== 'off')
+    } catch (e) {
+      report(errText(e))
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <section className="panel p-4 rounded-lg space-y-4 text-sm mb-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-semibold text-lg">Central Dispatch</h2>
+        <span className="text-sky-300 uppercase">{desk?.config.Mode}</span>
+        <button className="btn ml-auto" onClick={() => refresh()}>
+          Refresh status
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-amber-300">
+          {error}
+        </p>
+      )}
+      {desk && (
+        <>
+          <div className="flex flex-wrap gap-4 text-slate-300">
+            <span>
+              {desk.configured
+                ? 'Gateway keys configured'
+                : 'Gateway setup pending'}
+            </span>
+            <span>
+              {desk.radioOnline ? 'Radio connected' : 'Radio offline'}
+            </span>
+            <span>
+              Transfer{' '}
+              {desk.fallback ? 'ending in ' + desk.fallback : 'not configured'}
+            </span>
+          </div>
+          <p>{desk.greeting}</p>
+          {desk.config.Mode === 'shadow' && (
+            <p className="text-sky-300">
+              {desk.preview ||
+                'Say “Central, ten two” on the mapped radio, then refresh status to check recognition.'}
+            </p>
+          )}
+          <p className="text-slate-400">
+            Radio call sign · Central. Simulation makes no CAD changes. Live
+            mode dispatches confirmed routine patrol requests only at listed
+            sites. Other requests require staff. Changing modes does not change
+            carrier forwarding.
+          </p>
+          <label className="label">
+            Zello Work channel
+            <input
+              className="input"
+              value={channel}
+              onChange={(e) => setChannel(e.target.value)}
+            />
+          </label>
+          <h3 className="font-semibold">Radio identities</h3>
+          <p>
+            Use the Zello login and CAD username. CAD looks up the current bound
+            unit on every transmission.
+          </p>
+          {accounts.map((pair, i) => (
+            <div key={i} className="grid gap-2 sm:grid-cols-3">
+              {pair.map((v, k) => (
+                <input
+                  key={k}
+                  className="input"
+                  placeholder={k ? 'CAD username' : 'Zello username'}
+                  aria-label={k ? 'CAD username' : 'Zello username'}
+                  value={v}
+                  onChange={(e) =>
+                    setAccounts(
+                      accounts.map((row, j) =>
+                        j === i
+                          ? row.map((a, b) => (b === k ? e.target.value : a))
+                          : row,
+                      ),
+                    )
+                  }
+                />
+              ))}
+              <button
+                className="btn"
+                onClick={() => setAccounts(accounts.filter((_, j) => j !== i))}
+              >
+                Remove mapping
+              </button>
+            </div>
+          ))}
+          <button
+            className="btn"
+            onClick={() => setAccounts([...accounts, ['', '']])}
+          >
+            Add radio
+          </button>
+          <h3 className="font-semibold">Approved patrol sites</h3>
+          {sites.map((site, i) => (
+            <div
+              key={i}
+              className="grid gap-2 sm:grid-cols-2 border-t border-slate-700 pt-3"
+            >
+              {(['Address', 'Lat', 'Lon', 'Units'] as const).map((k) => (
+                <label key={k} className="label">
+                  {
+                    {
+                      Address: 'Full service address',
+                      Lat: 'Latitude',
+                      Lon: 'Longitude',
+                      Units: 'Eligible unit IDs, comma separated',
+                    }[k]
+                  }
+                  <input
+                    className="input"
+                    type={k === 'Lat' || k === 'Lon' ? 'number' : 'text'}
+                    step="any"
+                    value={k === 'Units' ? site.Units.join(',') : site[k]}
+                    onChange={(e) =>
+                      setSites(
+                        sites.map((s, j) =>
+                          j === i
+                            ? {
+                                ...s,
+                                [k]:
+                                  k === 'Units'
+                                    ? e.target.value.split(',')
+                                    : k === 'Address'
+                                      ? e.target.value
+                                      : Number(e.target.value),
+                              }
+                            : s,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+              ))}
+              <button
+                className="btn"
+                onClick={() => setSites(sites.filter((_, j) => i !== j))}
+              >
+                Remove site
+              </button>
+            </div>
+          ))}
+          <button
+            className="btn"
+            onClick={() =>
+              setSites([...sites, { Address: '', Lat: 0, Lon: 0, Units: [] }])
+            }
+          >
+            Add patrol site
+          </button>
+          <div className="flex gap-2 flex-wrap">
+            <button
+              disabled={busy}
+              className="btn"
+              onClick={() => save('shadow')}
+            >
+              Save in simulation
+            </button>
+            <button
+              disabled={
+                busy ||
+                !desk.configured ||
+                !desk.radioOnline ||
+                !desk.speechVerified
+              }
+              className="btn btn-go"
+              onClick={() => save('live')}
+            >
+              Enable live dispatch
+            </button>
+            <button
+              className="btn text-red-300"
+              disabled={busy}
+              onClick={() => save('off')}
+            >
+              Stop Central
+            </button>
+          </div>
+          <details>
+            <summary className="cursor-pointer font-semibold">
+              Echo911 radio reference · {Object.keys(desk.codes).length} codes
+            </summary>
+            <input
+              className="input my-2"
+              aria-label="Search codes"
+              placeholder="Search a code or meaning"
+              value={filter}
+              onChange={(e) => search(e.target.value)}
+            />
+            <div className="max-h-72 overflow-auto">
+              {Object.entries(desk.codes)
+                .filter(([k, v]) =>
+                  (k + ' ' + v).toLowerCase().includes(filter.toLowerCase()),
+                )
+                .map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="flex gap-4 border-t border-slate-700 py-2"
+                  >
+                    <b className="min-w-20">{k}</b>
+                    <span>{v}</span>
+                  </div>
+                ))}
+            </div>
+          </details>
+        </>
+      )}
+    </section>
+  )
+}

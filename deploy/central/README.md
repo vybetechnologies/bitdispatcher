@@ -1,0 +1,25 @@
+# Central Dispatch operations
+
+Central is the private security desk for LAS. Its telephone name is Central Dispatch. On Zello, address it as Central. The code reference in internal/api/central_codes.json contains all 97 entries supplied by LAS. Unknown codes and low-confidence requests must be repeated. A reference entry does not by itself authorize a CAD command.
+
+## Initial setup and acceptance
+
+1. Use the unassigned Central assistant in the LAS Vapi organization. The source template is assistant.mjs. Vapi receives a phone-only bearer credential. A temporary provisioning key is unnecessary at runtime. The configured transfer destination is private. A real assistant test can initiate a real transfer even when CAD is in simulation. Test that destination with the recipient present before connecting any public number.
+2. Create a dedicated non-admin Central account in Zello Work. Confirm that the channel supports transcription and private directed messages. Store ZELLO_NETWORK (network slug), ZELLO_CHANNEL, ZELLO_USERNAME and ZELLO_PASSWORD as systemd EnvironmentFile variables in /etc/las-cad/zello.env, root only, mode 0600. The separate /etc/las-cad/central-radio.env contains just LAS_CENTRAL_RADIO. Never copy the CAD mail or Vapi credentials to the bridge. Use Python 3.12 with python3-websockets, espeak-ng and libopus0. The current resampler uses audioop and needs replacement before upgrading to Python 3.13.
+3. In CAD Admin → Integrations → Central Dispatch, enter the exact channel and map each Zello login to its CAD username. Each must have a bound MDT unit. Enter only sites and units authorized for routine property checks. Address matching ignores case and repeated spaces but requires complete matching text. Save in simulation. Start las-central.service on Linode after credentials are provisioned. Confirm that the radio shows connected.
+4. On a test channel with mapped radios, say “Central, ten two.” Refresh status and verify the unit, code and interpretation. Confirm that an unmapped sender, wrong claimed call sign and unrelated channel cannot cause a change. Verify private delivery, actual address read-back, Zello outage behavior, supervisor coverage, duplicate callbacks and the carrier's independent failure routing before operational use. A connected socket does not prove audible delivery. Live enablement requires recent recognized speech and a fresh radio heartbeat. Keep a staffed dispatcher available.
+5. Only after acceptance, enable live mode and assign the tested incoming line. The live assistant can initiate a single-unit routine PATROL assignment when confirmed safe, address-matched and recommended by CAD. Other calls require staff. Emergency callers should contact public 911 directly. No automatic public emergency transfer is configured. Do not rely on voice recognition as the only way to summon help.
+6. To stop CAD automation, select Stop Central. Separately divert the incoming line to staff and stop las-central.service. Stop Central does not hang up existing calls or change carrier forwarding.
+
+## Radio examples
+
+- “Central, twelve Alpha one nine zero one, ten seventy seven” records en route only for the authenticated assigned unit. 10-04 acknowledges and 10-97 records arrival.
+- “Central, ten ninety one at [address]” starts a security detail. 10-88 and 10-98 log the walkthrough without closing the detail. 10-08 ends the single-unit Central detail.
+- “Central, ten ninety two at [address]” logs and closes a patrol hit while staying available. A standalone 10-88 needs a location. 10-98 completes a qualifying single-unit Central patrol.
+- 10-07, 10-08 and 10-10 handle unassigned status. 10-99 records a status check. 10-36 returns Central time. 10-09 repeats recent traffic and 10-68 checks for an assignment.
+- 10-31 and 10-57 raise the existing CAD emergency alarm. 10-45, 10-55 and 10-90 notify opted-in supervisors for follow-up. Backup is not guaranteed. Other recognized codes without a permitted action request supervisor review. No criminal database queries or public emergency services are initiated.
+- Zello directs routine assignment announcements to the mapped username. The message instructs the officer to check CAD. Unacknowledged dispatches trigger supervisor review after 90 seconds during polling. Keep Active911, emergency buttons and supervisor checks active independently.
+
+## Verification
+
+Run Go tests in internal/api and internal/cad. Run CENTRAL_AUDIO_TEST=1 python3 -B -m unittest from the bridge directory on Linux for simulated radio traffic and real Opus generation. The bridge does not store recorded radio audio. Provider retention and phone carrier policies must be verified separately.

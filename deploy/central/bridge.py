@@ -1,0 +1,228 @@
+"""LAS Central • Zello Work channel connector. No stored radio audio."""
+import asyncio
+import base64
+import ctypes as ct
+import io
+import json
+import logging
+import os
+import re
+import struct
+import subprocess
+import time
+import urllib.request
+import uuid
+import wave
+
+DIGITS = 'zero one two three four five six seven eight nine'.split()
+SMALL = DIGITS + 'ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
+TENS = ['', ''] + 'twenty thirty forty fifty sixty seventy eighty ninety'.split()
+SPOKEN = {}
+for i in range(1, 101):
+    value = str(i).zfill(2)
+    spoken = (SMALL[i] if i < 20 else
+              'one hundred' if i == 100 else
+              TENS[i//10] + (' '+DIGITS[i%10] if i%10 else ''))
+    for form in [str(i), value, spoken, ' '.join(DIGITS[int(n)] for n in value)]:
+        SPOKEN[form] = '10-'+value
+    if i < 10:
+        SPOKEN['oh '+DIGITS[i]] = '10-'+value
+SPOKEN['one thousand'] = SPOKEN['1000'] = '10-1000'
+PLAIN = {'en route':'10-77','enroute':'10-77','on scene':'10-97',
+         'available':'10-08','repeat':'10-09','status check okay':'10-99',
+         'requesting backup':'10-55','emergency':'10-57','officer down':'10-31',
+         'request supervisor':'10-45','out of service':'10-07'}
+ALPHABET='alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'.split()
+def parse_identity(transcript):
+    text=' '.join(re.sub(r'[^a-z0-9 ]',' ',transcript.lower()).split())
+    text=text.replace('alfa ','alpha ').replace('juliet ','juliett ').replace('x ray ','xray ')
+    # Accept a full LAS radio identifier on either side of the wake word.
+    text=text.replace('twelve ','12 ').replace('one two ','12 ',1)
+    m=re.fullmatch(r'(central )?12 ([a-z]+) ((?:[0-9]{4}|(?:[a-z]+ ){3}[a-z]+)) (central )?(.+)',text)
+    if not m or bool(m[1])==bool(m[4]) or m[2] not in ALPHABET:
+        return transcript,''
+    digits=m[3]
+    if not digits.isdigit():
+        parts=digits.replace('oh ','zero ').split()
+        if not all(v in DIGITS for v in parts):return transcript,''
+        digits=''.join(str(DIGITS.index(v)) for v in parts)
+    return 'central '+m[5], '12-'+chr(65+ALPHABET.index(m[2]))+'-'+digits
+
+def command(transcript, confidence):
+    text = ' '.join(re.sub(r'[^a-z0-9 ]',' ',transcript.lower()).split())
+    if not text.startswith('central '):
+        return None
+    text = text[8:]
+    if re.search(r'\b(officer down|mayday|emergency|(?:10|ten) (?:31|57|thirty one|fifty seven))\b',text):
+        if confidence<0.75:return 'unclear'
+        return '10-31' if re.search(r'\b(officer down|31|thirty one)\b',text) else '10-57'
+    if confidence<0.88:
+        return 'unclear'
+    if text in PLAIN:
+        return PLAIN[text]
+    if re.fullmatch(r'10\d{2,4}',text):
+        text = '10 '+text[2:]
+    match = re.fullmatch(r'(?:ten|10) (.+)',text)
+    return SPOKEN.get(match[1],'unclear') if match else 'unclear'
+
+def voice(text):
+    """Render mono 16 kHz, 20 ms Opus frames locally."""
+    import audioop
+    wav = subprocess.run(['espeak-ng','-v','en-us+f3','-s','155','--stdout','--stdin'],
+                         input=text.encode(),capture_output=True,check=True,timeout=8).stdout
+    with wave.open(io.BytesIO(wav)) as f:
+        if f.getsampwidth()!=2 or f.getnchannels()!=1:
+            raise ValueError('unexpected audio format')
+        pcm,_ = audioop.ratecv(f.readframes(f.getnframes()),2,1,f.getframerate(),16000,None)
+    lib=ct.CDLL('libopus.so.0')
+    lib.opus_encoder_create.restype=ct.c_void_p
+    lib.opus_encoder_create.argtypes=[ct.c_int]*3+[ct.POINTER(ct.c_int)]
+    lib.opus_encode.argtypes=[ct.c_void_p,ct.c_char_p,ct.c_int,ct.c_void_p,ct.c_int]
+    lib.opus_encoder_destroy.argtypes=[ct.c_void_p]
+    error=ct.c_int()
+    enc=lib.opus_encoder_create(16000,1,2048,ct.byref(error))
+    if not enc or error.value:
+        raise RuntimeError('Opus encoder unavailable')
+    try:
+        result=[]
+        buf=ct.create_string_buffer(1500)
+        for off in range(0,len(pcm),640):
+            n=lib.opus_encode(enc,pcm[off:off+640].ljust(640,b'\0'),320,buf,len(buf))
+            if n<=0: raise ValueError('invalid Opus frame')
+            result.append(buf.raw[:n])
+        return result
+    finally:
+        lib.opus_encoder_destroy(enc)
+
+class Bridge:
+    def __init__(self,env):
+        self.env=env
+        self.name=env['ZELLO_USERNAME']
+        self.channel=env['ZELLO_CHANNEL']
+        self.seq=0
+        self.pending={}
+        self.streams={}
+        self.sent={}
+        self.online=asyncio.Event()
+        self.output=asyncio.Lock()
+        self.queue=asyncio.PriorityQueue(64)
+        self.mode='off'
+        self.last={}
+    def cad(self,path,fields):
+        req=urllib.request.Request('https://cad.lakesareasecurity.com/api/central/'+path,
+            json.dumps(dict(fields,Channel=self.channel)).encode(),
+            {'Content-Type':'application/json','Authorization':'Bearer '+self.env['LAS_CENTRAL_RADIO']})
+        with urllib.request.urlopen(req,timeout=6) as res:
+            return json.load(res)
+    async def send(self,cmd,**data):
+        self.seq+=1
+        seq=self.seq
+        f=self.pending[seq]=asyncio.get_running_loop().create_future()
+        try:
+            await self.ws.send(json.dumps(dict(data,command=cmd,seq=seq)))
+            msg=await asyncio.wait_for(f,8)
+            if msg.get('success')!=True:
+                raise RuntimeError('Zello rejected '+cmd)
+            return msg
+        finally:
+            self.pending.pop(seq,None)
+    async def speak(self,to,text):
+        if not to or not self.online.is_set(): raise RuntimeError('No private recipient')
+        frames=await asyncio.to_thread(voice,text)
+        async with self.output:
+            header=base64.b64encode(struct.pack('<HBB',16000,1,20)).decode()
+            reply=await self.send('start_stream',channel=self.channel,type='audio',
+                codec='opus',codec_header=header,packet_duration=20,**{'for':to})
+            sid=reply['stream_id']
+            try:
+                start=time.monotonic()
+                for i,frame in enumerate(frames):
+                    await self.ws.send(struct.pack('!BII',1,sid,0)+frame)
+                    await asyncio.sleep(max(0,start+(i+1)*.02-time.monotonic()))
+            finally:
+                self.seq+=1
+                await self.ws.send(json.dumps(dict(command='stop_stream',seq=self.seq,channel=self.channel,stream_id=sid)))
+    def receive(self,m):
+        cmd=m.get('command')
+        if not cmd and m.get('seq') in self.pending:
+            f=self.pending[m['seq']]
+            if not f.done(): f.set_result(m)
+            return
+        sid=m.get('stream_id')
+        if cmd=='on_channel_status' and m.get('channel')==self.channel:
+            if m.get('status')=='online': self.online.set()
+            else: self.online.clear()
+        if cmd=='on_stream_start' and sid is not None:
+            self.streams.pop(sid,None)
+            if (m.get('channel')==self.channel and m.get('from') and m['from']!=self.name
+                and not m.get('message_id') and m.get('for') in (None,'',self.name)):
+                self.streams[sid]=(m['from'],time.time())
+        if cmd!='on_transcription' or sid not in self.streams: return
+        sender,ts=self.streams.pop(sid)
+        if m.get('sender')!=sender or m.get('truncated') or time.time()-ts>40: return
+        text=m.get('text','').strip()
+        match=re.fullmatch(r'(.+?)\s+at\s+(.+)',text,re.I)
+        words,claimed=parse_identity(match[1] if match else text)
+        code=command(words,float(m.get('confidence',0)))
+        if not code:return
+        place=''
+        if match:
+            if code in ('10-88','10-91','10-92'):place=match[2][:180]
+            elif code not in ('10-31','10-57'):code='unclear'
+        level=0 if code in ('10-31','10-57') else 1
+        self.queue.put_nowait((level,ts,uuid.uuid4().hex,claimed,sender,code,place))
+    async def rx(self):
+        async for packet in self.ws:
+            if isinstance(packet,str):
+                self.receive(json.loads(packet))
+        raise ConnectionError('Zello disconnected')
+    async def radio(self):
+        while True:
+            _,ts,key,claimed,sender,code,place=await self.queue.get()
+            if time.time()-ts>40:continue
+            try:
+                res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
+                text=res['reply']
+                if code=='10-09' and sender in self.last and time.monotonic()-self.last[sender][0]<60:
+                    text=self.last[sender][1]
+                if self.mode=='live' and res.get('live') is True:
+                    await self.speak(sender,text)
+                    if code!='10-09':self.last[sender]=(time.monotonic(),text)
+            except Exception as exc:
+                logging.warning('Radio command unavailable (%s)',type(exc).__name__)
+    async def dispatch(self):
+        while True:
+            await self.online.wait()
+            now=time.monotonic()
+            self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<50}
+            self.sent={k:v for k,v in self.sent.items() if now-v<240}
+            try:
+                result=await asyncio.to_thread(self.cad,'poll',{})
+                self.mode=result['mode']
+                for row in result['messages']:
+                    if self.mode!='live' or row['id'] in self.sent:continue
+                    await self.speak(row['to'],row['text'])
+                    self.last[row['to']]=(time.monotonic(),row['text'])
+                    self.sent[row['id']]=time.monotonic()
+                    break
+            except Exception as exc:
+                self.mode='off'
+                logging.warning('Dispatch unavailable (%s)',type(exc).__name__)
+            await asyncio.sleep(2)
+    async def login(self):
+        await self.send('logon',username=self.name,password=self.env['ZELLO_PASSWORD'],
+                        channels=[self.channel],features={'transcriptions':True})
+        await asyncio.wait_for(self.online.wait(),20)
+        await self.dispatch()
+    async def run(self):
+        import websockets
+        network=self.env['ZELLO_NETWORK']
+        if not re.fullmatch('[A-Za-z0-9-]+',network):raise ValueError('invalid network')
+        async with websockets.connect('wss://zellowork.io/ws/'+network,ping_interval=12,ping_timeout=10) as self.ws:
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(self.rx())
+                tg.create_task(self.login())
+                tg.create_task(self.radio())
+
+if __name__=='__main__':
+    asyncio.run(Bridge(os.environ).run())
