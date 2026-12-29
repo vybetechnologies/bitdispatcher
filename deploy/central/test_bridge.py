@@ -28,6 +28,13 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dispatch_request('Central add note gate secure',.97),('desk-note','gate secure'))
         self.assertIsNone(dispatch_request('Central confirm update',.70))
         self.assertIsNone(dispatch_request('Central close routine call now',.99))
+    def test_unit_voice(self):
+        from bridge import radio_words
+        self.assertEqual(radio_words('one two Alpha one nine zero one, Central. CAD status onscene.'),'Twelve Alpha, nineteen oh one. On scene.')
+        self.assertEqual(radio_words('one two Alpha one nine zero two, Central. CAD status oos.'),'Twelve Alpha, nineteen oh two. Out of service.')
+        self.assertEqual(radio_words('Plate one two Alpha one nine zero one.'),'Plate one two Alpha one nine zero one.')
+        self.assertEqual(parse_identity('Twelve Alpha nineteen oh one Central ten four'),('central ten four','12-A-1901'))
+        self.assertEqual(parse_identity('Central 12 Alpha 19 02 ten four'),('central ten four','12-A-1902'))
     def test_codes(self):
         for phrase,expect in [('Central, ten four','10-04'),('Central ten seventy seven','10-77'),
             ('Central, 10-91','10-91'),('Central, ten ninety two','10-92'),

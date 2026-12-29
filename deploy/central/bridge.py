@@ -38,6 +38,8 @@ def parse_identity(transcript):
     text=text.replace('alfa ','alpha ').replace('juliet ','juliett ').replace('x ray ','xray ')
     # Accept a full LAS radio identifier on either side of the wake word.
     text=text.replace('twelve ','12 ').replace('one two ','12 ',1)
+    text=re.sub(r'^(central )?12 ([a-z]+) (?:nineteen|19) (?:oh |zero |0)(one|two|three|four|five|six|seven|eight|nine|zero|[0-9]) ',
+                lambda m:(m[1] or '')+'12 '+m[2]+' 190'+(m[3] if m[3].isdigit() else str(DIGITS.index(m[3])))+' ',text)
     m=re.fullmatch(r'(central )?12 ([a-z]+) ((?:[0-9]{4}|(?:[a-z]+ ){3}[a-z]+)) (central )?(.+)',text)
     if not m or bool(m[1])==bool(m[4]) or m[2] not in ALPHABET:
         return transcript,''
@@ -107,9 +109,32 @@ def command(transcript, confidence):
     match = re.fullmatch(r'(?:ten|10) (.+)',text)
     return SPOKEN.get(match[1],'unclear') if match else 'unclear'
 
+STATUS_WORDS = {
+    'available':'Available', 'dispatched':'Dispatched', 'enroute':'En route',
+    'onscene':'On scene', 'transporting':'Transporting', 'atdestination':'At destination',
+    'markout':'Marked out', 'oos':'Out of service',
+}
+
+def radio_words(text):
+    # Match only a CAD unit prefix, never plates, incident numbers or names.
+    m = re.match(r'^one two ([A-Za-z-]+) one nine ([a-z]+) ([a-z]+), Central[.] (.+)$',text)
+    if not m or m[1].lower().replace('-','') not in ALPHABET or any(x not in DIGITS for x in m.group(2,3)):
+        return text
+    last = DIGITS.index(m[2])*10 + DIGITS.index(m[3])
+    pair = ('oh '+m[3] if last<10 else SMALL[last] if last<20 else
+            TENS[last//10]+(' '+m[3] if last%10 else ''))
+    unit = 'Twelve '+m[1]+', nineteen '+pair
+    reply = m[4]
+    if reply.startswith('CAD status '):
+        reply = STATUS_WORDS.get(reply[11:].rstrip('.'),'Status unavailable')+'.'
+    else:
+        reply = 'Central. '+reply
+    return unit+'. '+reply
+
 def voice(text):
     """Render mono 16 kHz, 20 ms Opus frames locally."""
     import audioop
+    text=radio_words(text)
     try:
         raw=subprocess.run(['/opt/las-voice/piper/piper','-m','/opt/las-voice/en_US-ljspeech-medium.onnx',
                             '--output_raw','--length_scale','0.97'],
