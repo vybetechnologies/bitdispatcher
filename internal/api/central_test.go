@@ -88,6 +88,28 @@ func TestCentralCheck(t *testing.T) {
 	if !strings.Contains(run("start", "1"), "requires an active call") {
 		t.Fatal("unassigned")
 	}
+	must(s.Auth.SetDuties("officer", []string{auth.DutyAdmin, auth.DutyField}))
+	if msg := run("start", "admin1"); !strings.Contains(msg, "Zulu") {
+		t.Fatal(msg)
+	}
+	if msg := run("confirm", "admin2"); !strings.Contains(msg, "Possible LAS match") {
+		t.Fatal(msg)
+	}
+	saved := d.checks["radio"]
+	if saved.call != "" || saved.q.Purpose != "admin-unassigned" {
+		t.Fatal("wrong audit purpose")
+	}
+	if hits, ok := s.radioHits(saved, cad.Actor{User: "officer", Role: auth.Field, Duty: auth.DutyField}); !ok || len(hits) != 1 {
+		t.Fatal("admin MDT reload")
+	}
+	run("start", "admin3")
+	must(s.Auth.SetDuties("officer", []string{auth.DutyField}))
+	if msg := run("confirm", "admin4"); !strings.Contains(msg, "requires an active call") {
+		t.Fatal(msg)
+	}
+	if _, ok := s.radioHits(saved, cad.Actor{User: "officer", Role: auth.Admin}); ok {
+		t.Fatal("revoked admin access")
+	}
 	must(s.Eng.Dispatch(cad.SystemActor, n, []string{"SEC1"}, nil))
 	if msg := d.dispatchRequest(s, "radio", "SEC1", "status", "desk-status", ""); !strings.Contains(msg, "CAD status") {
 		t.Fatal(msg)

@@ -26,11 +26,11 @@ Run Go tests in internal/api and internal/cad. Run CENTRAL_AUDIO_TEST=1 python3 
 
 ## LAS Dispatch records checks
 
-Use LAS Dispatch while assigned to an active incident in live mode. Other channel members can hear your transmission. Central targets its reply to the requesting Zello username on the same channel.
+Mapped administrators with field access may run person and plate checks without an active incident. Other officers need an active assignment. Other channel members can hear your transmission. Central targets its reply to the requesting Zello username on the same channel.
 Say “Central run North Dakota plate Alpha Bravo one two” or “Central run person Jane Doe DOB 1980-02-03”.
 Plate checks accept ND and MN. For voice birth dates, say eight digits in month, day, year order.
 Listen to the prompt, then say “Central confirm check” within 45 seconds or “Central cancel”.
-Use Load Central check in MDT records within two minutes. The same assignment must remain active.
+Use Load Central check in MDT records within two minutes. The unit and assignment must stay the same. Unassigned checks require current administrator access and are audited as admin-unassigned.
 Results use the local MDT filters and exact matches only. No external or warrant database query is made.
 A records notice can include an informational tag. Verify details in MDT. No match does not establish clearance.
 Shadow mode suppresses searches and operational replies. A mapped radio check (10-02) receives a private simulation acknowledgement. Test channel reception with “Central ten two” before live use.

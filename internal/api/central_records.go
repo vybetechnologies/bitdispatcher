@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-
 	"time"
 )
 
@@ -49,6 +48,19 @@ func checkPrompt(q mdtLookupQuery) string {
 	}
 	return ""
 }
+
+// Check the mapped account, not the selected MDT duty or a spoken identifier.
+func (s *Server) radioAccess(user, unit string) (field, admin bool) {
+	if user == "" || unit == "" {
+		return false, false
+	}
+	for _, u := range s.Auth.List() {
+		if u.Username == user && u.MDTUnit == unit && !u.Disabled && !u.Demo && slices.Contains(u.Duties, auth.DutyField) {
+			return true, u.Role == auth.Admin && slices.Contains(u.Duties, auth.DutyAdmin)
+		}
+	}
+	return false, false
+}
 func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQuery, id string, direct bool) string {
 	const unavailable = "Central. Check unavailable. Use MDT or contact dispatch."
 	user := d.config.Accounts[sender]
@@ -56,12 +68,7 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 		return unavailable
 	}
 	d.seen["check-"+id] = true
-	allowed := false
-	for _, u := range s.Auth.List() {
-		if u.Username == user && !u.Demo && !u.Disabled && slices.Contains(u.Duties, auth.DutyField) {
-			allowed = true
-		}
-	}
+	allowed, admin := s.radioAccess(user, unit)
 	if !allowed {
 		return unavailable
 	}
@@ -84,7 +91,7 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 	}
 	var call string
 	s.Eng.Read(func(st *cad.State) { call = activeRadioCall(st, unit) })
-	if call == "" {
+	if call == "" && !admin {
 		return "Central. Records check requires an active call. No search performed."
 	}
 	now := time.Now()
@@ -94,6 +101,9 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 			return "Central. Repeat the full name and birth date, or state and plate."
 		}
 		q.Purpose = "assigned-call"
+		if call == "" {
+			q.Purpose = "admin-unassigned"
+		}
 		d.checks[sender] = radioCheck{user, unit, call, now.Add(45 * time.Second), false, direct, q}
 		return "Central. LAS records only. " + prompt + ". Say Central confirm check, or Central cancel."
 	}
@@ -126,11 +136,15 @@ func radioSummary(hits []mdtLookupHit) string {
 	return msg + "Verify identity and details in MDT before relying on this result."
 }
 func (s *Server) radioHits(c radioCheck, a cad.Actor) ([]mdtLookupHit, bool) {
+	allowed, admin := s.radioAccess(c.user, c.unit)
+	if !allowed || (c.call == "" && (!admin || c.q.Purpose != "admin-unassigned")) {
+		return nil, false
+	}
 	hits := []mdtLookupHit{}
 	ok := false
 	now := s.Eng.Now()
 	s.Eng.Read(func(st *cad.State) {
-		if c.call == "" || activeRadioCall(st, c.unit) != c.call {
+		if st.Units[c.unit] == nil || activeRadioCall(st, c.unit) != c.call {
 			return
 		}
 		ok = true
@@ -143,7 +157,7 @@ func (s *Server) radioHits(c radioCheck, a cad.Actor) ([]mdtLookupHit, bool) {
 	})
 	if ok {
 		raw, _ := json.Marshal(c.q)
-		s.Eng.Record(a, cad.EvSearched, map[string]any{"kind": "central-local-" + c.q.Kind, "incident": c.call, "unit": c.unit, "purpose": "assigned-call", "queryHash": fmt.Sprintf("%x", sha256.Sum256(raw)), "results": len(hits)})
+		s.Eng.Record(a, cad.EvSearched, map[string]any{"kind": "central-local-" + c.q.Kind, "incident": c.call, "unit": c.unit, "purpose": c.q.Purpose, "queryHash": fmt.Sprintf("%x", sha256.Sum256(raw)), "results": len(hits)})
 	}
 	return hits, ok
 }
