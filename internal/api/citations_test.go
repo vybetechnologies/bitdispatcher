@@ -3,9 +3,9 @@ package api
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
-	"fmt"
+
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 	"io"
 	"net/http/httptest"
@@ -72,19 +72,18 @@ func TestCitationPrivateLifecycleAndPublicDisclosure(t *testing.T) {
 		t.Fatal("citation host exposes CAD API", rr.Code)
 	}
 }
-func TestCitationStripeSignature(t *testing.T) {
-	now := time.Now()
-	body := []byte(`{"id":"evt_fixture"}`)
-	secret := "whsec_fixture"
-	stamp := fmt.Sprint(now.Unix())
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(stamp + "."))
+func TestSquareSignature(t *testing.T) {
+	body := []byte(`{"event_id":"test"}`)
+	mac := hmac.New(sha256.New, []byte("secret"))
+	mac.Write([]byte("https://cad.lakesareasecurity.com/api/public/citations/square-webhook"))
 	mac.Write(body)
-	header := "t=" + stamp + ",v1=" + hex.EncodeToString(mac.Sum(nil))
-	if !verifyCitationStripe(body, header, secret, now) {
-		t.Fatal("valid signature refused")
+	header := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	if !verifySquare(body, header, "secret") || verifySquare([]byte("{}"), header, "secret") || verifySquare(body, header, "wrong") {
+		t.Fatal("signature verification")
 	}
-	if verifyCitationStripe([]byte(`{}`), header, secret, now) || verifyCitationStripe(body, header, secret, now.Add(6*time.Minute)) {
-		t.Fatal("tamper or stale signature accepted")
+	for _, bad := range []string{"https://square.link.evil/u/fake", "https://other@square.link/u/test", "http://square.link/u/fake"} {
+		if validSquareCheckout(bad) {
+			t.Fatal(bad)
+		}
 	}
 }

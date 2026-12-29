@@ -19,6 +19,6 @@ Use an Ubuntu VM with at least 1 GB memory and enough persistent disk for the da
 3. Create `/srv/las-cad/data` with mode `0700`, and extract the verified archive there. Confirm the existing ledger, user store and configuration files are present before startup.
 4. Check out the approved `codex/las-branding` release on the VM and run `docker compose -f deploy/vm/compose.yaml build`, then `docker compose -f deploy/vm/compose.yaml up -d`.
 5. Permit inbound TCP 80/443 and UDP 443; restrict SSH to the operator or use the provider's authenticated console. Point the CAD and citation DNS records to the new server only after data restoration and backend health checks. Caddy obtains HTTPS certificates automatically.
-6. Verify `/api/health`, `/api/version`, existing administrator sign-in, unit bindings, record/call/report totals and MDT sync. Test the public citation host's private-API rejection. Connect Stripe using the admin form and verify webhook delivery before claiming payments are operational.
+6. Verify `/api/health`, `/api/version`, existing administrator sign-in, unit bindings, record/call/report totals and MDT sync. Test the public citation host's private-API rejection. Connect Square using the admin form and verify webhook delivery before claiming payments are operational.
 
 Do not reset existing accounts, replace the ledger with synthetic fixtures, or allow two writable servers to operate independently with the same production dataset.

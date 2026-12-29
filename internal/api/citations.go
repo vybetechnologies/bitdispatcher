@@ -80,7 +80,7 @@ func (s *Server) citationRoutes() {
 				email = true
 			}
 		}
-		writeJSON(w, 200, map[string]any{"portal": citationPortal, "paymentsReady": s.citationPaymentsReady(), "emailReady": email, "canConfigure": se.Role == auth.Admin, "canVoid": auth.AtLeast(se.Role, auth.Supervisor), "testMode": !citationStripeLive(s.citationStripeConfig().SecretKey)})
+		writeJSON(w, 200, map[string]any{"portal": citationPortal, "paymentsReady": s.citationPaymentsReady(), "emailReady": email, "canConfigure": se.Role == auth.Admin, "canVoid": auth.AtLeast(se.Role, auth.Supervisor)})
 	})
 	s.handle("GET /api/citations/people", auth.Viewer, func(w http.ResponseWriter, r *http.Request, se *auth.Session, a cad.Actor) {
 		agency, ok := s.citationAgency(w, r, se, a)

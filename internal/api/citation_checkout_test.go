@@ -3,12 +3,13 @@ package api
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,10 @@ type citationTransport func(*http.Request) (*http.Response, error)
 
 func (f citationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestCitationCheckoutUsesLedgerAmountAndSignedSettlement(t *testing.T) {
-	t.Setenv("LAS_STRIPE_SECRET_KEY", "sk_test_fixture")
-	t.Setenv("LAS_STRIPE_WEBHOOK_SECRET", "whsec_fixture")
+	t.Run("settle", func(t *testing.T) { exerciseSquareCheckout(t, false) })
+	t.Run("void", func(t *testing.T) { exerciseSquareCheckout(t, true) })
+}
+func exerciseSquareCheckout(t *testing.T, void bool) {
 	ts, s, _ := newServer(t)
 	s.LAS = true
 	s.citationRoutes()
@@ -39,22 +42,28 @@ func TestCitationCheckoutUsesLedgerAmountAndSignedSettlement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	config, _ := json.Marshal(citationSquareConfig{AccessToken: "fixtureAccessToken", SignatureKey: "fixtureSignature", MerchantID: "M1", LocationID: "LOC1"})
+	if err := os.WriteFile(filepath.Join(s.DataDir, squareConfigFile), config, 0600); err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	s.citationHTTP = &http.Client{Transport: citationTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.URL.Host != "api.stripe.com" {
-			t.Fatal("unexpected provider")
+		if r.URL.String() != "https://connect.squareup.com/v2/online-checkout/payment-links" || r.Header.Get("Authorization") != "Bearer fixtureAccessToken" {
+			t.Error("unexpected provider")
 		}
-		if err := r.ParseForm(); err != nil {
-			t.Fatal(err)
+		var payload struct {
+			Key   string `json:"idempotency_key"`
+			Quick struct {
+				Price    squareMoney `json:"price_money"`
+				Name     string
+				Location string `json:"location_id"`
+			} `json:"quick_pay"`
 		}
-		if r.Form.Get("line_items[0][price_data][unit_amount]") != "2500" || r.Form.Get("metadata[citation]") != issued.Number {
-			t.Fatal("checkout trusted browser amount or omitted reference")
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Key == "" || payload.Quick.Location != "LOC1" || payload.Quick.Price != (squareMoney{2500, "USD"}) || !strings.Contains(payload.Quick.Name, issued.Number) {
+			t.Error("incorrect checkout")
 		}
-		if r.Header.Get("Idempotency-Key") == "" {
-			t.Fatal("checkout has no idempotency key")
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"cs_fixture","url":"https://checkout.stripe.com/c/pay/fixture","status":"open","expires_at":9999999999}`)), Header: http.Header{}}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"payment_link":{"id":"L1","order_id":"O1","url":"https://square.link/u/fixture"}}`))}, nil
 	})}
 	body, _ := json.Marshal(map[string]any{"number": issued.Number, "code": issued.AccessCode, "amountCents": 1})
 	response, err := ts.Client().Post(ts.URL+"/api/public/citations/checkout", "application/json", strings.NewReader(string(body)))
@@ -69,27 +78,59 @@ func TestCitationCheckoutUsesLedgerAmountAndSignedSettlement(t *testing.T) {
 	if s.citationCopy(issued.Number).Status != "issued" {
 		t.Fatal("redirect marked citation paid")
 	}
-	event := map[string]any{"id": "evt_fixture", "type": "checkout.session.completed", "livemode": false, "data": map[string]any{"object": map[string]any{"id": "cs_fixture", "payment_status": "paid", "amount_total": 2500, "currency": "usd", "payment_intent": "pi_fixture", "metadata": map[string]string{"citation": issued.Number}}}}
-	raw, _ := json.Marshal(event)
-	stamp := fmt.Sprint(time.Now().Unix())
-	mac := hmac.New(sha256.New, []byte("whsec_fixture"))
-	mac.Write([]byte(stamp + "."))
-	mac.Write(raw)
-	signature := "t=" + stamp + ",v1=" + hex.EncodeToString(mac.Sum(nil))
-	for i := 0; i < 2; i++ {
-		req, _ := http.NewRequest("POST", ts.URL+"/api/public/citations/stripe-webhook", strings.NewReader(string(raw)))
-		req.Header.Set("Stripe-Signature", signature)
+	if void {
+		supervisor := cad.Actor{User: "supervisor", Role: "supervisor"}
+		version := s.citationCopy(issued.Number).Version
+		reject := true
+		s.citationHTTP = &http.Client{Transport: citationTransport(func(r *http.Request) (*http.Response, error) {
+			body := `{"order":{"id":"O1","location_id":"LOC1","state":"DRAFT"}}`
+			switch r.Method + " " + r.URL.Path {
+			case "GET /v2/orders/O1":
+			case "DELETE /v2/online-checkout/payment-links/L1":
+				body = `{"cancelled_order_id":"O1"}`
+				if reject {
+					body = `{"cancelled_order_id":"other"}`
+				}
+			default:
+				t.Error("unexpected request")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		if _, err := s.voidCitation(t.Context(), supervisor, issued.Number, version, "test"); err == nil {
+			t.Fatal("voided without matching cancellation")
+		}
+		reject = false
+		if v, err := s.voidCitation(t.Context(), supervisor, issued.Number, version, "test"); err != nil || v.Status != "void" {
+			t.Fatal("void", err)
+		}
+		return
+	}
+	for _, amount := range []int{1, 2500, 2500} {
+		event := map[string]any{"event_id": "event1", "type": "payment.updated", "merchant_id": "M1", "data": map[string]any{"object": map[string]any{"payment": map[string]any{"id": "payment1", "order_id": "O1", "location_id": "LOC1", "status": "COMPLETED", "amount_money": squareMoney{int64(amount), "USD"}}}}}
+		raw, _ := json.Marshal(event)
+		mac := hmac.New(sha256.New, []byte("fixtureSignature"))
+		mac.Write([]byte(squareWebhookURL))
+		mac.Write(raw)
+		signature := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+		req, _ := http.NewRequest("POST", ts.URL+"/api/public/citations/square-webhook", strings.NewReader(string(raw)))
+		req.Header.Set("x-square-hmacsha256-signature", signature)
 		resp, err := ts.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
+		if amount == 1 {
+			if resp.StatusCode != 409 || s.citationCopy(issued.Number).Status != "issued" {
+				t.Fatal("mismatch accepted")
+			}
+			continue
+		}
 		if resp.StatusCode != 204 {
 			t.Fatal("signed receipt failed", resp.StatusCode)
 		}
 	}
 	paid := s.citationCopy(issued.Number)
-	if paid.Status != "paid" || paid.PaymentID != "pi_fixture" {
+	if paid.Status != "paid" || paid.PaymentID != "payment1" {
 		t.Fatal("payment not applied")
 	}
 }

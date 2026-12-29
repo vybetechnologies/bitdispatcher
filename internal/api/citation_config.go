@@ -5,80 +5,91 @@ import (
 	"github.com/biodream-llc/bitdispatcher/internal/auth"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-type citationStripeConfig struct {
-	SecretKey     string `json:"secretKey"`
-	WebhookSecret string `json:"webhookSecret"`
+const squareConfigFile = "citation-square.json"
+const squareWebhookURL = "https://cad.lakesareasecurity.com/api/public/citations/square-webhook"
+
+type citationSquareConfig struct {
+	AccessToken  string `json:"accessToken"`
+	SignatureKey string `json:"signatureKey"`
+	LocationID   string `json:"locationId"`
+	MerchantID   string `json:"merchantId"`
 }
 
-func (s *Server) citationStripeConfig() citationStripeConfig {
-	var c citationStripeConfig
+func (s *Server) citationSquareConfig() citationSquareConfig {
+	var c citationSquareConfig
 	if s.DataDir != "" {
-		if b, err := os.ReadFile(filepath.Join(s.DataDir, "citation-payments.json")); err == nil {
-			_ = json.Unmarshal(b, &c)
+		if b, err := os.ReadFile(filepath.Join(s.DataDir, squareConfigFile)); err == nil {
+			if json.Unmarshal(b, &c) != nil {
+				return citationSquareConfig{}
+			}
 		}
-	}
-	if v := os.Getenv("LAS_STRIPE_SECRET_KEY"); v != "" {
-		c.SecretKey = v
-	}
-	if v := os.Getenv("LAS_STRIPE_WEBHOOK_SECRET"); v != "" {
-		c.WebhookSecret = v
 	}
 	return c
 }
+func (s *Server) citationPaymentsReady() bool {
+	c := s.citationSquareConfig()
+	return !s.isTraining && c.AccessToken != "" && c.LocationID != "" && c.SignatureKey != "" && c.MerchantID != ""
+}
 func (s *Server) citationConfigurationRoutes() {
 	s.handle("PUT /api/admin/citation-payments", auth.Admin, func(w http.ResponseWriter, r *http.Request, se *auth.Session, a cad.Actor) {
-		if s.isTraining {
-			fail(w, 409, "connect the account from the live admin console")
+		if s.isTraining || s.DataDir == "" {
+			fail(w, 409, "configure payments from the live admin console")
 			return
 		}
-		if os.Getenv("LAS_STRIPE_SECRET_KEY") != "" || os.Getenv("LAS_STRIPE_WEBHOOK_SECRET") != "" {
-			fail(w, 409, "these credentials are managed by the server environment")
+		var c citationSquareConfig
+		if !readJSON(w, r, &c) {
 			return
 		}
-		var in citationStripeConfig
-		if !readJSON(w, r, &in) {
+		c.AccessToken = strings.TrimSpace(c.AccessToken)
+		c.SignatureKey = strings.TrimSpace(c.SignatureKey)
+		c.LocationID = strings.TrimSpace(c.LocationID)
+		if len(c.AccessToken) < 12 || len(c.AccessToken) > 1024 || len(c.SignatureKey) < 12 || len(c.SignatureKey) > 256 || c.LocationID == "" || len(c.LocationID) > 64 || strings.ContainsAny(c.AccessToken+c.SignatureKey+c.LocationID, " \r\n\t") || !squareID(c.LocationID) {
+			fail(w, 422, "provide a Square production access token, location ID and webhook signature key")
 			return
 		}
 		s.citationMu.Lock()
 		defer s.citationMu.Unlock()
-		c := s.citationStripeConfig()
-		if in.SecretKey != "" {
-			c.SecretKey = strings.TrimSpace(in.SecretKey)
+		var response struct {
+			Location struct {
+				ID, Status, Currency string
+				MerchantID           string `json:"merchant_id"`
+				Capabilities         []string
+			}
 		}
-		if in.WebhookSecret != "" {
-			c.WebhookSecret = strings.TrimSpace(in.WebhookSecret)
-		}
-		if !citationStripeKey(c.SecretKey) || !strings.HasPrefix(c.WebhookSecret, "whsec_") || len(c.SecretKey) > 256 || len(c.WebhookSecret) > 256 || strings.ContainsAny(c.SecretKey+c.WebhookSecret, "\r\n") {
-			fail(w, 422, "enter the Stripe secret key and webhook signing secret")
+		if s.squareRequest(r.Context(), c, "GET", "/locations/"+url.PathEscape(c.LocationID), nil, &response) != nil || response.Location.ID != c.LocationID || response.Location.Status != "ACTIVE" || response.Location.Currency != "USD" || response.Location.MerchantID == "" {
+			fail(w, 422, "verify the Square production token and active USD location")
 			return
 		}
-		if s.DataDir == "" {
-			fail(w, 503, "persistent configuration storage is unavailable")
-			return
+		c.MerchantID = response.Location.MerchantID
+		old := s.citationSquareConfig()
+		if old.MerchantID != "" && (old.MerchantID != c.MerchantID || old.LocationID != c.LocationID) {
+			open := false
+			s.Eng.Read(func(st *cad.State) {
+				for _, v := range st.Citations {
+					if v.Status == "issued" && v.CheckoutID != "" {
+						open = true
+						break
+					}
+				}
+			})
+			if open {
+				fail(w, 409, "settle existing payment links before changing Square locations")
+				return
+			}
 		}
 		b, _ := json.Marshal(c)
-		path := filepath.Join(s.DataDir, "citation-payments.json")
-		if err := os.WriteFile(path+".tmp", b, 0600); err != nil {
+		path := filepath.Join(s.DataDir, squareConfigFile)
+		if os.WriteFile(path+".tmp", b, 0600) != nil || os.Rename(path+".tmp", path) != nil {
 			fail(w, 500, "could not save payment configuration")
 			return
 		}
-		if err := os.Rename(path+".tmp", path); err != nil {
-			fail(w, 500, "could not save payment configuration")
-			return
-		}
-		s.Eng.Record(a, cad.EvIntegration, map[string]any{"kind": "citation-stripe", "configured": true, "live": citationStripeLive(c.SecretKey)})
+		s.Eng.Record(a, cad.EvIntegration, map[string]any{"kind": "citation-square", "configured": true})
 		writeJSON(w, 200, map[string]bool{"connected": true})
 	})
-}
-
-func citationStripeKey(k string) bool {
-	return strings.HasPrefix(k, "sk_live_") || strings.HasPrefix(k, "sk_test_") || strings.HasPrefix(k, "rk_live_") || strings.HasPrefix(k, "rk_test_")
-}
-func citationStripeLive(k string) bool {
-	return strings.HasPrefix(k, "sk_live_") || strings.HasPrefix(k, "rk_live_")
 }

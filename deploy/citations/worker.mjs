@@ -1,5 +1,5 @@
 const origin='https://cad.lakesareasecurity.com'
-const publicAPI=new Set(['/api/public/citations/lookup','/api/public/citations/checkout','/api/public/citations/stripe-webhook'])
+const publicAPI=new Set(['/api/public/citations/lookup','/api/public/citations/checkout'])
 export default {
  async fetch(request){
   const url=new URL(request.url)

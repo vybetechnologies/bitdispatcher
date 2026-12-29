@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
-	"net/url"
+
 	"strings"
 )
 
@@ -20,24 +20,21 @@ func (s *Server) voidCitation(ctx context.Context, a cad.Actor, n string, versio
 	}
 	if c.CheckoutID != "" {
 		if !s.citationPaymentsReady() {
-			return *c, fmt.Errorf("connect Stripe so the existing checkout can be expired first")
+			return *c, fmt.Errorf("connect Square to cancel the existing payment link")
 		}
-		session, err := s.stripeCitationRequest(ctx, "GET", "/"+url.PathEscape(c.CheckoutID), nil, "")
+		cfg := s.citationSquareConfig()
+		state, err := s.squareOrder(ctx, cfg, c)
 		if err != nil {
 			return *c, err
 		}
-		if session.PaymentStatus == "paid" {
-			_ = s.Eng.SettleCitation(n, session.ID, session.PaymentIntent, "reconcile:"+session.ID, session.Amount, session.Currency)
-			return *c, fmt.Errorf("this citation has been paid; manage refunds in Stripe")
-		}
-		if session.Status == "open" {
-			session, err = s.stripeCitationRequest(ctx, "POST", "/"+url.PathEscape(c.CheckoutID)+"/expire", nil, fmt.Sprintf("void-%s-%d", n, c.Version))
-			if err != nil {
-				return *c, err
+		if state != "CANCELED" {
+			link, order, _ := squareIDs(c.CheckoutID)
+			var deleted struct {
+				Order string `json:"cancelled_order_id"`
 			}
-		}
-		if session.Status != "expired" {
-			return *c, fmt.Errorf("checkout is being processed; retry later")
+			if err := s.squareRequest(ctx, cfg, "DELETE", squareLinks+"/"+link, nil, &deleted); err != nil || deleted.Order != order {
+				return *c, fmt.Errorf("Square did not confirm cancellation. Reload before voiding")
+			}
 		}
 		cleared, err := s.Eng.ClearCitationCheckout(a, n, c.Version, c.CheckoutID)
 		if err != nil {

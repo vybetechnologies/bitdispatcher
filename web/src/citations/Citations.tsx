@@ -8,7 +8,7 @@ export function cents(value:string):number{if(!/^\d+(?:\.\d{1,2})?$/.test(value)
 export type HistoryCitation=Pick<Citation,'number'|'status'|'fine'|'amountCents'|'issued'|'officer'|'violations'|'location'|'voidReason'>
 export function ViolationHistory({personId,initial}:{personId:string;initial?:HistoryCitation[]}){const [items,setItems]=useState<HistoryCitation[]|null>(initial??null),[error,setError]=useState('');useEffect(()=>{if(initial!==undefined){setItems(initial);return}let live=true;api.get<{items:Citation[]}>('/citations?person='+encodeURIComponent(personId)).then(r=>{if(live)setItems(r.items)}).catch(e=>{if(live)setError(errText(e))});return()=>{live=false}},[personId,initial]);return <section className="mt-3 space-y-2 rounded border border-slate-700 p-3" aria-label="Violation history"><h3 className="font-semibold">LAS violation history</h3>{error&&<p className="text-amber-200">{error}</p>}{!items&&!error&&<p className="text-sm text-slate-400">Loading violations…</p>}{items?.length===0&&<p className="text-sm text-slate-400">No issued LAS citations recorded.</p>}{items?.map(c=><details key={c.number} className="rounded border border-slate-600 p-2 text-sm"><summary className="cursor-pointer">{c.number} · {c.status} · {c.fine?money(c.amountCents):'No fine'}</summary><p>{c.issued&&new Date(c.issued).toLocaleString()} · {c.officer}</p>{c.violations.map((v,i)=><p key={i}>{v.code} · {v.description}</p>)}<p>{c.location}</p>{c.voidReason&&<p>Void reason: {c.voidReason}</p>}</details>)}</section>}
 export default function Citations({initialPerson='',onClose,configure=false}:{initialPerson?:string;onClose?:()=>void;configure?:boolean}){
- const [items,setItems]=useState<Citation[]>([]),[q,setQ]=useState(''),[error,setError]=useState(''),[editing,setEditing]=useState<Partial<Citation>|null>(null),[selected,setSelected]=useState<Citation|null>(null),[busy,setBusy]=useState(false),[meta,setMeta]=useState<{paymentsReady:boolean;emailReady:boolean;canConfigure?:boolean;canVoid?:boolean;testMode?:boolean}|null>(null),[to,setTo]=useState(''),[notice,setNotice]=useState(''),[voidReason,setVoidReason]=useState('')
+ const [items,setItems]=useState<Citation[]>([]),[q,setQ]=useState(''),[error,setError]=useState(''),[editing,setEditing]=useState<Partial<Citation>|null>(null),[selected,setSelected]=useState<Citation|null>(null),[busy,setBusy]=useState(false),[meta,setMeta]=useState<{paymentsReady:boolean;emailReady:boolean;canConfigure?:boolean;canVoid?:boolean}|null>(null),[to,setTo]=useState(''),[notice,setNotice]=useState(''),[voidReason,setVoidReason]=useState('')
  const load=async()=>{try{const [r,m]=await Promise.all([api.get<{items:Citation[]}>('/citations?q='+encodeURIComponent(q)+(initialPerson?'&person='+encodeURIComponent(initialPerson):'')),api.get<{paymentsReady:boolean;emailReady:boolean}>('/citations/meta')]);setItems(r.items);setMeta(m);setError('')}catch(e){setError(errText(e))}}
  useEffect(()=>{void load()},[initialPerson])
  const fresh=()=>{setSelected(null);setEditing({personId:initialPerson,authority:'',fine:false,violations:[{code:'',description:'',amountCents:0}],occurred:new Date().toISOString(),location:'',authorityRef:''})}
@@ -23,8 +23,8 @@ export default function Citations({initialPerson='',onClose,configure=false}:{in
   <form className="flex gap-2" onSubmit={e=>{e.preventDefault();void load()}}><input className="input" aria-label="Search citations" placeholder="Citation number, name or plate" value={q} onChange={e=>setQ(e.target.value)}/><button className="btn">Search</button></form>
   <div className="space-y-2">{items.map(c=><button key={c.number} className="flex w-full flex-wrap justify-between gap-2 rounded border border-slate-700 p-3 text-left hover:bg-slate-800" onClick={()=>{setSelected(c);setEditing(null);setNotice('')}}><span><b>{c.number}</b> · {c.subject.name}<br/><span className="text-xs text-slate-400">{c.violations.map(v=>v.code).join(', ')}</span></span><span>{c.status} · {c.fine?money(c.amountCents):'No fine'}</span></button>)}{items.length===0&&<p className="text-sm text-slate-400">No matching citations.</p>}</div>
   {configure&&meta?.canConfigure&&<OffenseCatalog/>}
-  {configure&&meta?.canConfigure&&<StripeSetup ready={!!meta.paymentsReady} testMode={!!meta.testMode} onSaved={()=>void load()}/>}
-  <p className="text-xs text-slate-400">{meta?.paymentsReady?'Stripe checkout is connected.':'Online payments are not connected yet. Citations and no-fine notices can still be issued.'}</p>
+  {configure&&meta?.canConfigure&&<SquareSetup ready={!!meta.paymentsReady} onSaved={()=>void load()}/>}
+  <p className="text-xs text-slate-400">{meta?.paymentsReady?'Square checkout is connected.':'Online payments are not connected yet. Citations and no-fine notices can still be issued.'}</p>
  </div>
 }
 function CitationEditor({initial,onCancel,onSaved}:{initial:Partial<Citation>;onCancel:()=>void;onSaved:(c:Citation)=>void}){
@@ -51,10 +51,27 @@ function CitationEditor({initial,onCancel,onSaved}:{initial:Partial<Citation>;on
  </section>
 }
 
-function StripeSetup({ready,testMode,onSaved}:{ready:boolean;testMode:boolean;onSaved:()=>void}){
- const [key,setKey]=useState(''),[secret,setSecret]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
- const save=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{await api.put('/admin/citation-payments',{secretKey:key,webhookSecret:secret});setKey('');setSecret('');onSaved()}catch(e){setError(errText(e))}finally{setBusy(false)}}
- return <details className="rounded border border-slate-700 p-4"><summary className="cursor-pointer font-semibold">Stripe payment setup · {ready?(testMode?'Test mode':'Live mode'):'Not configured'}</summary><p className="mt-3 text-sm text-slate-400">After creating the Lakes Area Security Stripe account, enter its secret API key and the signing secret for the citation webhook. Card information stays on Stripe Checkout.</p><p className="my-3 break-all font-mono text-xs">Webhook: https://citations.lakesareasecurity.com/api/public/citations/stripe-webhook</p><p className="mb-3 text-xs text-slate-400">Subscribe to checkout.session.completed. Use test keys to verify the connection before entering live keys.</p>{error&&<p role="alert" className="text-rose-300">{error}</p>}<form onSubmit={e=>void save(e)} className="grid gap-3 sm:grid-cols-2"><label className="label">Stripe secret API key<input className="input" type="password" autoComplete="new-password" maxLength={256} value={key} onChange={e=>setKey(e.target.value)} placeholder={ready?'Leave blank to retain':'sk_… or restricted rk_…'}/></label><label className="label">Webhook signing secret<input className="input" type="password" autoComplete="new-password" maxLength={256} value={secret} onChange={e=>setSecret(e.target.value)} placeholder={ready?'Leave blank to retain':'whsec_…'}/></label><button className="btn" disabled={busy||(!key&&!secret)}>Save Stripe configuration</button></form></details>
+function SquareSetup({ready,onSaved}:{ready:boolean;onSaved:()=>void}){
+ const [busy,setBusy]=useState(false),[error,setError]=useState('')
+ const save=async(e:React.FormEvent<HTMLFormElement>)=>{
+ e.preventDefault()
+ const form=e.currentTarget
+ setBusy(true);setError('')
+ try{await api.put('/admin/citation-payments',Object.fromEntries(new FormData(form)));form.reset();onSaved()}
+ catch(e){setError(errText(e))}
+ finally{setBusy(false)}
+ }
+ return <details className="rounded border border-slate-700 p-4">
+ <summary className="cursor-pointer font-semibold">Square payment setup · {ready?'Production configured':'Not configured'}</summary>
+ <p className="mt-3 text-sm text-slate-400">In the Square Developer Console, open the LAS application in Production. Subscribe to payment.created and payment.updated at this exact notification URL.</p>
+ <p className="my-3 break-all font-mono text-xs">https://cad.lakesareasecurity.com/api/public/citations/square-webhook</p>
+ <p className="mb-3 text-xs text-slate-400">Saving verifies the active USD location and enables real payments. Verify webhook delivery in Square. Card information stays on Square’s checkout page.</p>
+ {error&&<p role="alert" className="text-rose-300">{error}</p>}
+ <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+ <label className="label">Production access token<input className="input" required name="accessToken" type="password" autoComplete="new-password" maxLength={1024}/></label>
+ <label className="label">Square location ID<input className="input" required name="locationId" autoComplete="off" maxLength={64}/></label>
+ <label className="label">Webhook signature key<input className="input" required name="signatureKey" type="password" autoComplete="new-password" maxLength={256}/></label>
+ <button className="btn" disabled={busy}>{busy?'Verifying…':'Verify and connect Square'}</button></form></details>
 }
 
  type Offense={code:string;description:string;authority:string;amountCents:number;active:boolean;version:number}

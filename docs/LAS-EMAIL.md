@@ -4,7 +4,7 @@ LAS25 uses the LAS website's Resend account and verified sender. On Linode the s
 
 In Admin → Users and positions, enter the account owner's email. Check the address carefully because it receives password recovery codes. Clear it to disable email recovery for that account. Security notifications cover sign-in, account saves, authenticator resets and password recovery. The optional operations checkbox applies to active supervisors and administrators. It covers new calls, dispatch, closures, emergencies and acknowledgments, BOLO updates and cancellations, report status and certification, citation issue and void, and recorded payments. These emails direct staff to CAD. They omit subject details and incident text.
 
-Use Email on an issued citation to send a copy and public access code to a specific recipient. Check the recipient before sending. Resend takes precedence over the existing email paging gateway for this action. Training does not send mail. Stripe checkout requires its own configuration.
+Use Email on an issued citation to send a copy and public access code to a specific recipient. Check the recipient before sending. Resend takes precedence over the existing email paging gateway for this action. Training does not send mail. Square checkout requires its own configuration.
 
 Recovery uses the username and a single-use emailed code, valid for ten minutes with five attempts. A server restart invalidates outstanding codes. A completed reset ends the user's prior sessions. The LAS password-only policy preserves enrolled secrets for future policy changes.
 
