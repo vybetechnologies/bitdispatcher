@@ -84,8 +84,8 @@ func TestCentralCheck(t *testing.T) {
 		t.Fatal("patrol mapping")
 	}
 	q := mdtLookupQuery{Kind: "vehicle", Plate: "ZYX987", State: "ND"}
-	run := func(code, id string) string { return d.records(s, "radio", "SEC1", "records-"+code, q, id) }
-	if !strings.Contains(run("start", "1"), "No active assignment") {
+	run := func(code, id string) string { return d.records(s, "radio", "SEC1", "records-"+code, q, id, false) }
+	if !strings.Contains(run("start", "1"), "requires an active call") {
 		t.Fatal("unassigned")
 	}
 	must(s.Eng.Dispatch(cad.SystemActor, n, []string{"SEC1"}, nil))
@@ -107,6 +107,12 @@ func TestCentralCheck(t *testing.T) {
 	if msg := run("start", "2"); !strings.Contains(msg, "Zulu") {
 		t.Fatal(msg)
 	}
+	if msg := d.records(s, "radio", "SEC1", "records-confirm", q, "cross", true); !strings.Contains(msg, "unavailable") {
+		t.Fatal("cross-conversation confirmation")
+	}
+	if msg := run("start", "retry"); !strings.Contains(msg, "Zulu") {
+		t.Fatal(msg)
+	}
 	field := login(t, ts, "officer", pw)
 	load := func() (int, []byte) { return field.do("POST", "/api/mdt/central-check", map[string]any{}, true) }
 	if code, _ := load(); code != 404 {
@@ -120,6 +126,18 @@ func TestCentralCheck(t *testing.T) {
 	}
 	if msg := run("confirm", "3"); !strings.Contains(msg, "unavailable") {
 		t.Fatal("replay")
+	}
+	_, err = s.Eng.SavePerson(cad.SystemActor, n, cad.Person{Name: "Doe, Jane", First: "Jane", Last: "Doe", DOB: "1980-02-03", Role: "subject"})
+	must(err)
+	q = mdtLookupQuery{Kind: "person", Name: "Jane Doe", DOB: "1980-02-03"}
+	if msg := run("person", "4"); !strings.Contains(msg, "eight digits") {
+		t.Fatal(msg)
+	}
+	if msg := run("start", "5"); !strings.Contains(msg, "Jane Doe") {
+		t.Fatal(msg)
+	}
+	if msg := run("confirm", "6"); !strings.Contains(msg, "Possible LAS match") {
+		t.Fatal(msg)
 	}
 }
 

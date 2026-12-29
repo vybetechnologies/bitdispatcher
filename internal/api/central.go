@@ -242,17 +242,14 @@ func (s *Server) centralRoutes() {
 			return
 		}
 		if strings.HasPrefix(x.Code, "desk-") {
-			msg := "Central. Use a private message."
-			if x.Direct || x.Code == "desk-status" {
-				msg = d.dispatchRequest(s, x.Sender, unit, x.ID, x.Code, x.Place)
-			}
-			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live", "briefing": x.Code == "desk-status" || x.Direct && x.Code == "desk-assignment"})
+			msg := d.dispatchRequest(s, x.Sender, unit, x.ID, x.Code, x.Place)
+			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live", "briefing": x.Code == "desk-status" || x.Code == "desk-assignment"})
 			return
 		}
 		if strings.HasPrefix(x.Code, "records-") {
-			msg := "Central. Use a private message for records."
-			if x.Direct && d.config.Mode == "live" {
-				msg = d.records(s, x.Sender, unit, x.Code, x.Query, x.ID)
+			msg := "Central. Simulation only. No search."
+			if d.config.Mode == "live" {
+				msg = d.records(s, x.Sender, unit, x.Code, x.Query, x.ID, x.Direct)
 			}
 			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live"})
 			return

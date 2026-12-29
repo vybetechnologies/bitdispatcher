@@ -14,10 +14,10 @@ import (
 )
 
 type radioCheck struct {
-	user, unit, call string
-	expires          time.Time
-	confirmed        bool
-	q                mdtLookupQuery
+	user, unit, call  string
+	expires           time.Time
+	confirmed, direct bool
+	q                 mdtLookupQuery
 }
 
 func activeRadioCall(st *cad.State, unit string) string {
@@ -49,7 +49,7 @@ func checkPrompt(q mdtLookupQuery) string {
 	}
 	return ""
 }
-func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQuery, id string) string {
+func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQuery, id string, direct bool) string {
 	const unavailable = "Central. Check unavailable. Use MDT or contact dispatch."
 	user := d.config.Accounts[sender]
 	if user == "" || d.config.Mode != "live" || s.Auth.MDTUnitFor(user) != unit || d.seen["check-"+id] {
@@ -70,8 +70,14 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 	}
 	c := d.checks[sender]
 	delete(d.checks, sender)
+	if code == "records-person" {
+		return "Central. Say Central, person, full name, date of birth, then eight digits. Month, day, year."
+	}
+	if code == "records-plate" {
+		return "Central. Say Central, run plate, state, then the plate using phonetics."
+	}
 	if code == "records-help" {
-		return "Central. Send a private message. Run person, full name, birth date. Or run plate, state, plate number. Repeat the request."
+		return "Central. Say Central, run person with name and birth date, or run plate with state and plate."
 	}
 	if code == "records-cancel" {
 		return "Central. Check cancelled."
@@ -79,7 +85,7 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 	var call string
 	s.Eng.Read(func(st *cad.State) { call = activeRadioCall(st, unit) })
 	if call == "" {
-		return "Central. No active assignment. Use MDT for patrol checks."
+		return "Central. Records check requires an active call. No search performed."
 	}
 	now := time.Now()
 	if code == "records-start" {
@@ -88,10 +94,10 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 			return "Central. Repeat the full name and birth date, or state and plate."
 		}
 		q.Purpose = "assigned-call"
-		d.checks[sender] = radioCheck{user, unit, call, now.Add(45 * time.Second), false, q}
+		d.checks[sender] = radioCheck{user, unit, call, now.Add(45 * time.Second), false, direct, q}
 		return "Central. LAS records only. " + prompt + ". Say Central confirm check, or Central cancel."
 	}
-	if code != "records-confirm" || c.confirmed || c.user != user || c.unit != unit || c.call != call || !now.Before(c.expires) {
+	if code != "records-confirm" || c.direct != direct || c.confirmed || c.user != user || c.unit != unit || c.call != call || !now.Before(c.expires) {
 		return unavailable
 	}
 	hits, ok := s.radioHits(c, cad.Actor{User: user, Duty: auth.DutyField, Role: auth.Field})
@@ -130,7 +136,7 @@ func (s *Server) radioHits(c radioCheck, a cad.Actor) ([]mdtLookupHit, bool) {
 		ok = true
 		all, _ := s.localLookup(st, c.unit, a, c.q, now)
 		for _, h := range all {
-			if c.q.Kind == "vehicle" && lookupID(h.Plate) == c.q.Plate || c.q.Kind == "person" && lookupName(h.Name) == lookupName(c.q.Name) && h.DOB == c.q.DOB {
+			if c.q.Kind == "vehicle" && lookupID(h.Plate) == c.q.Plate || c.q.Kind == "person" && (lookupName(h.Name) == lookupName(c.q.Name) || h.Person != nil && h.Person.First != "" && h.Person.Last != "" && lookupName(h.Person.First+" "+h.Person.Last) == lookupName(c.q.Name)) && h.DOB == c.q.DOB {
 				hits = append(hits, h)
 			}
 		}

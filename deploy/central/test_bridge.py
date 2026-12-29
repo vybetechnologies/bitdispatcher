@@ -21,7 +21,7 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
             self.b.receive(dict(command='on_transcription',stream_id=5,text='Central run ND plate Alpha Bravo one two',sender='officer',confidence=.99))
             row=self.b.queue.get_nowait()
             self.assertEqual(row[3],direct)
-            self.assertEqual(bool(row[4]),direct)
+            self.assertEqual(row[4]["plate"],"AB12")
     async def test_direct_records(self):
         from bridge import record_request
         b=self.b
@@ -44,6 +44,34 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.receive(msg);b.receive(msg)
         self.assertEqual(b.queue.get_nowait()[4]['plate'],'ABC123')
         self.assertTrue(b.queue.empty())
+
+    async def test_dispatch_channel_records(self):
+        b=self.b
+        b.mode='live'
+        for i,(phrase,code) in enumerate([
+            ('central run person','records-person'),
+            ('central person jane doe date of birth zero two zero three one nine eight zero','records-start'),
+            ('central confirm check','records-confirm'),
+            ('central run north dakota plate alpha bravo one two','records-start'),
+            ('central cancel check','records-cancel'),
+        ]):
+            b.receive(dict(command='on_stream_start',channel='Test',stream_id=i,codec='opus',**{'from':'admin','for':False}))
+            b.audio_packet(struct.pack('!BII',1,i,1)+b'frame')
+            with patch('listen.recognize',return_value=(phrase,.99)):
+                b.receive(dict(command='on_stream_stop',stream_id=i))
+                await asyncio.gather(*b.local_tasks)
+            row=b.queue.get_nowait()
+            self.assertEqual((row[3],row[-3],row[-2]),(False,'admin',code))
+            if i==1:self.assertEqual(row[4],dict(kind='person',name='jane doe',dob='1980-02-03'))
+        msg=dict(command='on_text_message',channel='Test',message_id=44,text='Central run person Jane Doe DOB 1980-02-03',**{'from':'admin'})
+        b.receive(dict(msg,channel='Everyone'))
+        b.receive(dict(msg,**{'for':'other'}))
+        b.receive(dict(msg,text='run person Jane Doe DOB 1980-02-03'))
+        self.assertTrue(b.queue.empty())
+        b.receive(msg)
+        row=b.queue.get_nowait()
+        self.assertFalse(row[3])
+        self.assertEqual(row[4]['dob'],'1980-02-03')
 
     def test_dispatch(self):
         from bridge import dispatch_request
@@ -129,8 +157,8 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(2):
                 while b.speak.await_count<2:await asyncio.sleep(.01)
             self.assertEqual(b.speak.await_count,2)
-            b.speak.assert_any_await('officer','Central. Simulation only. Arrived at Scene. No action taken.',True)
-            b.speak.assert_any_await('officer','Central. Ten four. Simulation only.',True)
+            b.speak.assert_any_await('officer','Central. Simulation only. Arrived at Scene. No action taken.',False)
+            b.speak.assert_any_await('officer','Central. Ten four. Simulation only.',False)
             self.assertTrue(b.queue.empty())
         finally:
             task.cancel()

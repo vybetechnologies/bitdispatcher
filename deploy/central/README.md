@@ -24,11 +24,11 @@ Central is the private security desk for LAS. Its telephone name is Central Disp
 
 Run Go tests in internal/api and internal/cad. Run CENTRAL_AUDIO_TEST=1 python3 -B -m unittest from the bridge directory on Linux for simulated radio traffic and real Opus generation. The bridge does not store recorded radio audio. Provider retention and phone carrier policies must be verified separately.
 
-## Private LAS checks
+## LAS Dispatch records checks
 
-Use the Central one-to-one contact while assigned to an active incident in live mode.
+Use LAS Dispatch while assigned to an active incident in live mode. Other channel members can hear your transmission. Central targets its reply to the requesting Zello username on the same channel.
 Say “Central run North Dakota plate Alpha Bravo one two” or “Central run person Jane Doe DOB 1980-02-03”.
-Plate checks accept ND and MN. Person checks require the transcript to contain a numeric year, month and day.
+Plate checks accept ND and MN. For voice birth dates, say eight digits in month, day, year order.
 Listen to the prompt, then say “Central confirm check” within 45 seconds or “Central cancel”.
 Use Load Central check in MDT records within two minutes. The same assignment must remain active.
 Results use the local MDT filters and exact matches only. No external or warrant database query is made.
@@ -42,19 +42,19 @@ vosk-model-small-en-us-0.15 unpacked under /opt/las-voice. Include listen.py whe
 Both modes decode short radio streams from admin and dylan.sebesta in memory. A high-confidence local channel radio check goes through CAD for mapping verification. The preview
 reads back the recognized code privately and never submits it as an operational command.
 A missing, partial or inconsistent provider transcript cannot authorize an operational change.
-A radio check verifies the connection only. Local recognition alone supports status, assignment, radio checks and time. Operational changes and records require verified provider speech. If sender validation fails use MDT or contact a staffed dispatcher. Any address can be logged in live mode. A call without a qualifying location or an eligible unit goes to staff.
+A radio check verifies the connection only. Local recognition alone supports status, assignment, radio checks and time. Operational changes require verified provider speech. Record requests can also use local recognition of an authenticated stream or Zello text. If sender validation fails use MDT or contact a staffed dispatcher. Any address can be logged in live mode. A call without a qualifying location or an eligible unit goes to staff.
 
 ## Dispatcher requests
-Private “Central my status” and “Central my assignment” can read the mapped officer's current CAD data even in simulation.
+“Central my status” and “Central my assignment” can read the mapped officer's current CAD data even in simulation.
 No other unit can be selected by voice. Live-only updates use “Central add note …” or “Central close routine call”,
 then “Central confirm update” within 45 seconds. “Central cancel update” drops the pending action.
 A change to the call revision or assignment invalidates the request. Routine closure is limited to single-unit
 on-scene SITE or PATROL calls of priority 4 or lower urgency without modifiers, reports, people, vehicles or priority notes.
 A saved site limits assignment to its eligible units. Other routine patrol calls require a caller-confirmed numbered street, city, state, ZIP and callback. Central checks postal locality and CAD availability. Unplotted locations have no distance ranking.
 
-On LAS Dispatch, “Central my status” also returns a private unit status. Assignment details require a direct request. Use Admin → Integrations → Central Dispatch → Approved patrol sites to enter verified coordinates and select eligible radio-mapped patrol units.
+On LAS Dispatch, “Central my status” also returns a private unit status. “Central my assignment” works on the same channel. Use Admin → Integrations → Central Dispatch → Approved patrol sites to enter verified coordinates and select eligible radio-mapped patrol units.
 
 ## Local records by radio
-Use the private Central conversation, never the shared channel. Speak “Central run person Jane Doe date of birth zero two zero three one nine eight zero” or “Central run North Dakota plate Alpha Bravo Charlie one two three”. For spelling corrections type “run person Jane Doe DOB 1980-02-03” or “run plate ND ABC123”. Verify the read-back and say “Central confirm check” within 45 seconds. Reply “Central cancel check” for an incorrect read-back. Local recognition uses the authenticated direct stream. No person lookup runs until confirmation.
+Say “Central run person” for instructions. Begin each transmission on LAS Dispatch with “Central”. Speak “Central run person Jane Doe date of birth zero two zero three one nine eight zero” or “Central run North Dakota plate Alpha Bravo Charlie one two three”. For spelling corrections type “Central run person Jane Doe DOB 1980-02-03” or “Central run plate ND ABC123”. Verify the read-back and say “Central confirm check” within 45 seconds. Reply “Central cancel check” for an incorrect read-back. Confirm in the same conversation, from the same mapped login. No person lookup runs until confirmation.
 
 The postal locality list is derived from the zipcodes 1.3.0 dataset on PyPI. It includes active standard ZIPs categorized as North Dakota or Clay County, Minnesota. Postal areas can cross county lines. They do not verify a street address or exact service boundary. Verify the route before travel.

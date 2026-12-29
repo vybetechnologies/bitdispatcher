@@ -92,9 +92,12 @@ def birth_date(text):
 def record_request(words,confidence):
     if not .92<=confidence<=1:return None
     text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+    text=re.sub(r'^central (?:can you |please )?(?:run|check) (?:a |the )?', 'central run ',text)
+    if text in ('central run person','central person','central run name','central person check','central run someone','central run a person','central run somebody'):return 'records-person',{}
+    if text in ('central run plate','central run vehicle','central run tag','central ten twenty eight','central 10 28'):return 'records-plate',{}
+    if text in ('central records','central records check'):return 'records-help',{}
     if text in ('central confirm check','central confirmed check','central confirm'):return 'records-confirm',{}
     if text in ('central cancel check','central cancel'):return 'records-cancel',{}
-    text=re.sub(r'^central (?:can you |please )?(?:run|check) (?:a |the )?', 'central run ',text)
     m=re.fullmatch(r'central (?:run )?(?:person |name )?([a-z ]+) (?:date of birth|birth date|d o b|dob|born) (.+)',text)
     if m:
         dob=birth_date(m[2])
@@ -253,20 +256,22 @@ class Bridge:
             f=self.pending[m['seq']]
             if not f.done(): f.set_result(m)
             return
-        if cmd=='on_text_message' and self.mode=='live' and 'channel' not in m:
-            sender=m.get('username')
+        if cmd=='on_text_message' and self.mode=='live':
+            direct='channel' not in m
+            if not direct and (m.get('channel')!=self.channel or m.get('for') not in (None,False,'',self.name)):return
+            sender=m.get('username') if direct else m.get('from')
             mid=m.get('message_id')
             if not sender or sender==self.name or m.get('from',sender)!=sender or not isinstance(mid,int) or m.get('call_id') or m.get('history'):return
-            key=(sender,mid)
+            key=(sender,direct,mid)
             if key in self.text_seen or self.queue.full():return
             text=m.get('text','').strip()
-            if not text or len(text)>200:return
+            if not text or len(text)>200 or (not direct and not re.match(r'^central\b',text,re.I)):return
             req=record_request(text if text.lower().startswith('central') else 'central '+text,1)
             if not req:
                 if not re.search(r'\b(run|check|plate|person|records)\b',text,re.I):return
                 req=('records-help',{})
             self.text_seen[key]=time.monotonic()
-            self.queue.put_nowait((1,time.time(),uuid.uuid4().hex,True,req[1],'',sender,req[0],''))
+            self.queue.put_nowait((1,time.time(),uuid.uuid4().hex,direct,req[1],'',sender,req[0],''))
             return
         sid=m.get('stream_id')
         if cmd=='on_channel_status' and m.get('channel')==self.channel:
@@ -276,7 +281,7 @@ class Bridge:
             self.streams.pop(sid,None)
             self.audio.pop(sid,None)
             if (m.get('channel')==self.channel and m.get('from') and m['from']!=self.name
-                and not m.get('message_id') and m.get('for') in (None,'',self.name)):
+                and not m.get('message_id') and m.get('for') in (None,False,'',self.name)):
                 self.streams[sid]=(m['from'],time.time(),False)
             elif ('channel' not in m and m.get('username') and m['username']!=self.name
                   and not m.get('message_id') and m.get('from',m['username'])==m['username']):
@@ -339,10 +344,10 @@ class Bridge:
             req=record_request(words,float(m.get('confidence',0)))
             if req:
                 code,query=req
-                if not direct:query={}
+
         if code not in ('10-31','10-57'):
             action=dispatch_request(text,float(m.get('confidence',0)))
-            if action and (direct or action[0]=='desk-status'):code,place=action
+            if action:code,place=action
         if direct and not code.startswith('desk-') and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
         level=0 if code in ('10-31','10-57') else 1
         self.queue.put_nowait((level,ts,uuid.uuid4().hex,direct,query,claimed,sender,code,place))
@@ -359,21 +364,23 @@ class Bridge:
     async def listen(self,sid,ts,frames):
         # Local grammar recognition never authorizes a CAD mutation.
         record=None
+        raw=''
         original=self.streams.get(sid)
         try:
             from listen import recognize
             packets=[frame for _,frame in frames]
-            if original and original[2] and self.mode=='live':
-                # Decode the authenticated direct stream itself, never a channel
+            if original and self.mode=='live':
+                # Decode the authenticated audio stream itself, never an unrelated
                 # transcript. A separate confirmation is required for each lookup.
                 raw,score=await asyncio.to_thread(recognize,packets)
+                if original[2] and not raw.startswith('central '):raw='central '+raw
                 if raw.startswith('central ') and score>=.45:
                     draft=record_request(raw,1)
-                    if draft and draft[0]=='records-start':record=draft
+                    if draft and draft[0] in ('records-start','records-person','records-plate','records-help'):record=draft
                     elif draft and score>=.92 and raw in ('central confirm check','central confirmed check','central cancel check','central cancel'):
                         record=draft
                 if not record and re.match(r'^central (?:run|check|confirm check|cancel check|records|ten twenty eight)',raw):
-                    record=('records-help',{})
+                    record=('records-person' if 'person' in raw else 'records-help',{})
             words,confidence=await asyncio.to_thread(recognize,packets,PREVIEW_GRAMMAR) if not record else ('',0)
         except Exception as exc:
             logging.warning('Local recognition unavailable (%s)',type(exc).__name__)
@@ -381,9 +388,9 @@ class Bridge:
         stream=self.streams.get(sid)
         if self.mode not in ('shadow','live') or not stream or stream[1]!=ts or time.time()-ts>40:return
         sender,_,direct=stream
-        if record and direct and self.mode=='live' and not self.queue.full():
+        if record and self.mode=='live' and not self.queue.full():
             self.streams.pop(sid,None)
-            self.queue.put_nowait((1,ts,uuid.uuid4().hex,True,record[1],'',sender,record[0],''))
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,record[1],'',sender,record[0],''))
             return
         phrase,claimed=parse_identity(words)
         code=command(phrase,confidence)
@@ -391,10 +398,10 @@ class Bridge:
         if phrase.startswith('central ') and '[unk]' not in phrase and confidence>=.50:
             code=command(phrase,1)
             if phrase in ('central correct time','central what time is it'):code='10-36'
-        if action and action[0]=='desk-assignment' and not direct:
-            code='private-only'
+        if action and action[0]=='desk-assignment' and self.mode=='live' and 'assignment' not in raw.split():
+            action=None
         if phrase.startswith(('central run ','central confirm check')):code='records-preview'
-        if action and not claimed and (action[0]=='desk-status' or direct and action[0]=='desk-assignment') and not self.queue.full():
+        if action and not claimed and action[0] in ('desk-status','desk-assignment') and not self.queue.full():
             self.streams.pop(sid,None)
             self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,action[0],''))
             return
@@ -411,7 +418,7 @@ class Bridge:
             self.streams.pop(sid,None)
             if self.queue.full() or not (direct or 'central' in phrase.split()):return
             if code=='records-preview':
-                self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'records-help',''))
+                self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'records-person' if 'person' in phrase else 'records-help',''))
             elif not claimed and code in ('10-02','10-36') and confidence>=.60:
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,code,''))
             else:
@@ -448,8 +455,7 @@ class Bridge:
                 if direct=='check-only':
                     if self.mode=='shadow' and (await asyncio.to_thread(self.cad,'poll',{}))['mode']=='shadow':
                         reply='Central. Simulation only. Audio received. Command not verified.'
-                        if code=='private-only':reply='Central. Request your assignment by private message.'
-                        elif code=='records-preview':reply='Central. Simulation only. Records search unavailable. Use your terminal.'
+                        if code=='records-preview':reply='Central. Simulation only. Records search unavailable. Use your terminal.'
                         elif code=='10-36':
                             from datetime import datetime
                             from zoneinfo import ZoneInfo
@@ -464,16 +470,16 @@ class Bridge:
                 text=res['reply']
                 if code.startswith('desk-'):
                     if res.get('briefing') is True or self.mode=='live' and res.get('live') is True:
-                        await self.speak(sender,text,True)
+                        await self.speak(sender,text,direct)
                     continue
                 if (self.mode=='shadow' and res.get('live') is False and code=='10-02'
                         and text=='Simulation only. Receiving Well'):
-                    await self.speak(sender,'Central. Ten four. Simulation only.',True)
+                    await self.speak(sender,'Central. Ten four. Simulation only.',direct)
                     logging.warning('Simulation: private radio check transmitted')
                     continue
                 if (self.mode=='shadow' and res.get('live') is False and
                         text.startswith('Simulation only. ') and code in SPOKEN.values()):
-                    await self.speak(sender,'Central. Simulation only. '+text.removeprefix('Simulation only. ')+'. No action taken.',True)
+                    await self.speak(sender,'Central. Simulation only. '+text.removeprefix('Simulation only. ')+'. No action taken.',direct)
                     continue
                 if code=='10-09' and sender in self.last and time.monotonic()-self.last[sender][0]<60:
                     text=self.last[sender][1]
