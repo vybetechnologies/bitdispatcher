@@ -158,6 +158,9 @@ func TestCentralCheck(t *testing.T) {
 	if msg := run("start", "5"); !strings.Contains(msg, "Jane Doe") {
 		t.Fatal(msg)
 	}
+	if msg := run("help", "retry-confirm"); !strings.Contains(msg, "pending") {
+		t.Fatal(msg)
+	}
 	if msg := run("confirm", "6"); !strings.Contains(msg, "Possible LAS match") {
 		t.Fatal(msg)
 	}
@@ -168,5 +171,23 @@ func TestCentralArea(t *testing.T) {
 		if centralServiceAddress(address) != allowed {
 			t.Fatal(address)
 		}
+	}
+}
+
+func TestCentralWarrantSummary(t *testing.T) {
+	p := &cad.Person{AgencyEmployee: true, SSN: "PRIVATE", Cautions: []cad.RecordCaution{{Type: "Weapons", Note: "PRIVATE"}}, Warrants: []cad.PersonWarrant{{Status: "active"}, {Status: "recalled"}, {Status: "active", Expires: "2001-01-01"}}}
+	hits := []mdtLookupHit{{Person: p, Flags: []*cad.Flag{{Title: "Dogs", Warning: "PRIVATE"}}}}
+	summary := radioSummary(hits, true, time.Now())
+	for _, word := range []string{"active, 1", "LAS employee", "Dogs", "Weapons", "B O L O"} {
+		if !strings.Contains(summary, word) {
+			t.Fatal(summary)
+		}
+	}
+	if strings.Contains(summary, "PRIVATE") {
+		t.Fatal("private details spoken")
+	}
+	p.Warrants = p.Warrants[1:]
+	if strings.Contains(radioSummary(hits, false, time.Now()), "marked active") {
+		t.Fatal("stale warrant")
 	}
 }

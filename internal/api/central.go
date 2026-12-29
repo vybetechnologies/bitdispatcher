@@ -251,7 +251,8 @@ func (s *Server) centralRoutes() {
 			if d.config.Mode == "live" {
 				msg = d.records(s, x.Sender, unit, x.Code, x.Query, x.ID, x.Direct)
 			}
-			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live"})
+			c := d.checks[x.Sender]
+			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live", "pendingCheck": !c.confirmed && c.direct == x.Direct && c.user == d.config.Accounts[x.Sender] && c.unit == unit && time.Now().Before(c.expires)})
 			return
 		}
 		msg := d.respond(s, x.ID, unit, x.Code, x.Place)

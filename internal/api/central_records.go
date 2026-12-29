@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -76,7 +77,12 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 		d.checks = map[string]radioCheck{}
 	}
 	c := d.checks[sender]
-	delete(d.checks, sender)
+	if code == "records-help" && !c.confirmed && c.user == user && c.direct == direct && time.Now().Before(c.expires) {
+		return "Central. Check pending. Say confirm check or cancel check."
+	}
+	if code != "records-confirm" {
+		delete(d.checks, sender)
+	}
 	if code == "records-person" {
 		return "Central. Say Central, person, full name, date of birth, then eight digits. Month, day, year."
 	}
@@ -104,8 +110,8 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 		if call == "" {
 			q.Purpose = "admin-unassigned"
 		}
-		d.checks[sender] = radioCheck{user, unit, call, now.Add(45 * time.Second), false, direct, q}
-		return "Central. LAS records only. " + prompt + ". Say Central confirm check, or Central cancel."
+		d.checks[sender] = radioCheck{user, unit, call, now.Add(60 * time.Second), false, direct, q}
+		return "Central. LAS records only. " + prompt + ". Say confirm check, or cancel check."
 	}
 	if code != "records-confirm" || c.direct != direct || c.confirmed || c.user != user || c.unit != unit || c.call != call || !now.Before(c.expires) {
 		return unavailable
@@ -117,23 +123,97 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 	c.confirmed = true
 	c.expires = now.Add(2 * time.Minute)
 	d.checks[sender] = c
-	return radioSummary(hits)
+	return radioSummary(hits, len(s.radioBOLOs(c)) > 0, s.Eng.Now())
 }
-func radioSummary(hits []mdtLookupHit) string {
+func (s *Server) radioBOLOs(c radioCheck) []*cad.BOLO {
+	var out []*cad.BOLO
+	now := s.Eng.Now()
+	s.Eng.Read(func(st *cad.State) {
+		u := st.Units[c.unit]
+		if u == nil || activeRadioCall(st, c.unit) != c.call {
+			return
+		}
+		for _, b := range st.ActiveBOLOs(now) {
+			if len(b.Disciplines) > 0 && !slices.Contains(b.Disciplines, discOf(st, u.Type)) {
+				continue
+			}
+			if c.q.Kind == "person" && lookupName(b.Person) == lookupName(c.q.Name) || c.q.Kind == "vehicle" && lookupID(b.Plate) == c.q.Plate {
+				out = append(out, b)
+			}
+		}
+	})
+	return out
+}
+func radioSummary(hits []mdtLookupHit, bolo bool, now time.Time) string {
+	parts := []string{"Central."}
+	if bolo {
+		parts = append(parts, "Possible active LAS B O L O. Verify identity.")
+	}
 	if len(hits) == 0 {
-		return "Central. No exact LAS match. This is not a clearance."
+		return strings.Join(parts, " ") + " No exact local record. Not a clearance."
 	}
-	msg := "Central. Possible LAS match. "
 	if len(hits) > 1 {
-		msg = "Central. Multiple possible LAS matches. "
+		return strings.Join(parts, " ") + " Multiple possible records. Check warnings and warrants in M D T before relying on a match."
 	}
-	for _, h := range hits {
-		if h.Safety || len(h.Cautions) > 0 || h.Person != nil && (len(h.Person.Cautions) > 0 || len(h.Person.Warrants) > 0) {
-			msg += "Caution or record notice on file. "
-			break
+	h := hits[0]
+	parts = append(parts, "Possible LAS match.")
+	var labels []string
+	add := func(name string) {
+		name = strings.Join(strings.Fields(name), " ")
+		if name != "" && !slices.Contains(labels, name) {
+			labels = append(labels, name)
 		}
 	}
-	return msg + "Verify identity and details in MDT before relying on this result."
+	if h.Safety {
+		add("Officer safety flag")
+	}
+	for _, f := range h.Flags {
+		if f != nil {
+			add(f.Title)
+		}
+	}
+	for _, v := range h.Cautions {
+		add(v.Type)
+	}
+	if p := h.Person; p != nil {
+		if p.SafetyNote != nil {
+			add(p.SafetyNote.Title)
+		}
+		for _, v := range p.Cautions {
+			add(v.Type)
+		}
+		if p.AgencyEmployee {
+			add("LAS employee")
+		}
+		if p.RegisteredSexOffender {
+			add("Registered offender label")
+		}
+		count := 0
+		today := now.UTC().Format("2006-01-02")
+		for _, w := range p.Warrants {
+			if w.Status == "active" && (w.Expires == "" || w.Expires >= today) && (w.Issued == "" || w.Issued <= today) {
+				count++
+			}
+		}
+		if count > 0 {
+			parts = append(parts, fmt.Sprintf("Local warrants marked active, %d. Confirm with issuing agency.", count))
+		} else if len(p.Warrants) > 0 {
+			parts = append(parts, "Warrant history. None marked current locally.")
+		} else {
+			parts = append(parts, "No local warrant listed.")
+		}
+	}
+	if len(labels) > 0 {
+		parts = append(parts, "Flags and labels.")
+		for i, label := range labels {
+			if i >= 4 || len(label) > 65 {
+				parts = append(parts, "Additional labels in M D T.")
+				break
+			}
+			parts = append(parts, label+".")
+		}
+	}
+	return strings.Join(parts, " ") + " Verify details in M D T."
 }
 func (s *Server) radioHits(c radioCheck, a cad.Actor) ([]mdtLookupHit, bool) {
 	allowed, admin := s.radioAccess(c.user, c.unit)
@@ -178,7 +258,7 @@ func (d *centralDesk) recordRoute(s *Server) {
 			if !ok {
 				break
 			}
-			writeJSON(w, 200, map[string]any{"kind": c.q.Kind, "items": hits, "more": false, "source": "Central · exact LAS matches", "searchedAt": s.Eng.Now().UTC()})
+			writeJSON(w, 200, map[string]any{"centralQuery": c.q, "bolos": s.radioBOLOs(c), "kind": c.q.Kind, "items": hits, "more": false, "source": "Central · exact LAS matches", "searchedAt": s.Eng.Now().UTC()})
 			return
 		}
 		fail(w, 404, "No recent Central check")

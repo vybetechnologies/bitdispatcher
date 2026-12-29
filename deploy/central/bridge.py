@@ -256,6 +256,7 @@ class Bridge:
         self.pending={}
         self.text_seen={}
         self.prompts={}
+        self.confirmations={}
         self.decoding=set()
         self.audio={}
         self.local_tasks=set()
@@ -303,6 +304,13 @@ class Bridge:
                 await self.ws.send(json.dumps(dict(command='stop_stream',seq=self.seq,stream_id=sid,**({'username':to} if direct else {'channel':self.channel}))))
     def followup(self,sender,direct,words,confidence):
         key=(sender,direct)
+        if self.mode=='live' and self.confirmations.get(key,0)>time.monotonic():
+            phrase=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split()).removeprefix('central ')
+            if phrase in ('cancel check','cancel','cancelled checked','canceled check','cancelled check','cancel checked'):return 'records-cancel',{}
+            if phrase in ('confirm check','confirmed check','confirm'):
+                return ('records-confirm',{}) if .80<=confidence<=1 else ('retry-confirm',{})
+            if re.search(r'\b(confirm|confirmed|confirmation|check|checked)\b',phrase) and not phrase.startswith(('run ','check ','radio ','status ')):
+                return 'retry-confirm',{}
         if self.mode!='live' or self.prompts.get(key,0)<=time.monotonic():
             self.prompts.pop(key,None)
             return None
@@ -444,6 +452,9 @@ class Bridge:
                 # transcript. A separate confirmation is required for each lookup.
                 raw,score=await asyncio.to_thread(recognize,packets)
                 record=self.followup(original[0],original[2],raw,score)
+                if (not record and self.confirmations.get((original[0],original[2]),0)>time.monotonic()
+                        and (not raw or re.match(r'^(?:central )?(?:confer|confirm|cancel|check)',raw))):
+                    record=('retry-confirm',{})
                 if original[2] and not raw.startswith('central '):raw='central '+raw
                 if not record and raw.startswith('central ') and score>=.45:
                     draft=record_request(raw,1)
@@ -538,14 +549,22 @@ class Bridge:
                         logging.warning('Simulation: private test sent to stream origin')
                     continue
                 prompt=(sender,direct)
+                if code=='retry-confirm':
+                    if self.mode=='live' and self.confirmations.get(prompt,0)>time.monotonic():
+                        await self.speak(sender,'Check pending. Say confirm check, or cancel check.',direct)
+                    continue
                 if code.startswith('retry-'):
                     if self.mode=='live' and self.prompts.get(prompt,0)>time.monotonic():
                         reason={'retry-name':'I missed the name.','retry-date':'I missed the birth date.','retry-both':'I could not verify the details.'}[code]
                         await self.speak(sender,reason+' Repeat the full name and eight digits, month, day, year.',direct)
                     continue
-                if code.startswith('records-'):self.prompts.pop(prompt,None)
+                if code.startswith('records-'):
+                    self.prompts.pop(prompt,None)
+                    self.confirmations.pop(prompt,None)
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
+                if code.startswith('records-') and res.get('pendingCheck') and self.mode=='live' and res.get('live') is True:
+                    self.confirmations[prompt]=time.monotonic()+60
                 if code=='records-person' and self.mode=='live' and res.get('live') is True and 'eight digits' in text:
                     await self.speak(sender,'Go ahead. Full name, then eight digits. Month, day, year.',direct)
                     self.prompts[prompt]=time.monotonic()+45
@@ -586,6 +605,7 @@ class Bridge:
                     self.audio.clear()
                     self.last.clear()
                     self.prompts.clear()
+                    self.confirmations.clear()
                     while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
                 for row in result['messages']:

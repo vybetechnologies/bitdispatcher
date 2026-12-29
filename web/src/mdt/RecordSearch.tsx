@@ -12,7 +12,7 @@ import type { Person } from '../requests/types'
 
 type RegisteredOwner={record:string;name:string;dob?:string;person?:Person;flags?:{id:string;title:string;warning:string;instruction:string}[]}
 type Hit = {registeredOwner?:RegisteredOwner; cautions?:RecordCaution[];ownership?:string;ownerName?:string; flags?:{id:string;title:string;warning:string;instruction:string}[];person?:Person;incidents?:{incident:string;role:string}[];source?:string; record:string; incident:string; seen:string; name?:string; dob?:string; sex?:string; description?:string; safetyConcern?:boolean; plate?:string; state?:string; vin?:string; year?:string; make?:string; model?:string; color?:string; body?:string }
-type Results = { providerMessage?:string; kind:'person'|'vehicle'; items:Hit[]; more:boolean; source:string; searchedAt:string }
+type Results = { centralQuery?:{name?:string;dob?:string;plate?:string;state?:string;purpose:string}; bolos?:{id:string;text:string}[]; providerMessage?:string; kind:'person'|'vehicle'; items:Hit[]; more:boolean; source:string; searchedAt:string }
 export function personCautionAnnouncement(result:Results):string {
  const extra=result.items.map(h=>{const text=recordDetailsAnnouncement(h.person,h.cautions,h.ownership,h.ownerName);return text?`Possible match ${h.name||h.plate||h.vin||'record'}. ${text}`:''}).filter(Boolean).join(' ')
  if(result.kind!=='person')return [extra,...result.items.filter(h=>h.registeredOwner).map(h=>{const o=h.registeredOwner!;const details=recordDetailsAnnouncement(o.person);const core=(o.flags||[]).map(f=>[f.title,f.warning,f.instruction].filter(Boolean).join('. ')).join('. ');return `Recorded registered owner for vehicle ${h.plate||h.vin||'record'}: ${o.name}. ${details} ${core?`Registered owner safety flag. ${core}`:''}`})].filter(Boolean).join(' ')
@@ -83,7 +83,13 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
         try{
          const response=await api.post<Results>('/mdt/central-check',{})
          if(request.current!==id)return
-         setName('');setDob('');setPlate('');setState('');setVin('')
+         const q=response.centralQuery
+         setName(q?.name||'');setDob(q?.dob||'');setPlate(q?.plate||'');setState(q?.state||'');setVin('')
+         if(q){
+           const reason=q.purpose==='assigned-call'?'assigned-call':'patrol'
+           setPurpose(reason)
+           if(response.kind==='person'&&q.name&&q.dob)setFbiQuery({id,name:q.name,dob:q.dob,purpose:reason})
+         }
          setKind(response.kind);setResult(response);onCaution?.(personCautionAnnouncement(response))
         }catch{if(request.current===id)setError('No recent confirmed Central check for this assignment.')}
         finally{setBusy(false)}
@@ -97,6 +103,7 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
    {fbiQuery&&<FbiWanted query={fbiQuery} onCaution={text=>{if(request.current===fbiQuery.id)onFbiCaution?.(text)}}/>}
    {error&&<p role="alert" className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</p>}
    {result&&<section aria-label="Search results" className="space-y-3">
+    {result.bolos?.map(b=><div key={b.id} className="rounded border border-amber-700 bg-amber-950/40 p-3 text-amber-200"><strong>Possible active BOLO · {b.id}</strong><p>{b.text}</p><p>Verify identity before relying on this match.</p></div>)}
     {result.providerMessage&&<p role="status" className="rounded border border-amber-800/50 bg-amber-950/10 p-3 text-sm text-amber-200">{result.providerMessage}</p>}
     <p role="status" className="text-sm text-slate-300">{result.items.length===0?'No matching LAS records.':`${result.items.length}${result.more?'+':''} matching records`} <span className="text-xs text-slate-500">· {new Date(result.searchedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span></p>
     {result.items.length===0&&<p className="text-xs text-slate-400">Try another spelling or refine the identifiers. No match does not establish that a person or vehicle has no history.</p>}

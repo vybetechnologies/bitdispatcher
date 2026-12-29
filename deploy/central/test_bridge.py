@@ -116,6 +116,25 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
 
+    async def test_pending_confirmation(self):
+        import time
+        b=self.b
+        b.mode='live'
+        b.confirmations['admin',False]=time.monotonic()+60
+        self.assertIsNone(b.followup('other',False,'confirm check',1))
+        self.assertIsNone(b.followup('admin',True,'confirm check',1))
+        self.assertEqual(b.followup('admin',False,'confirm check',.4)[0],'retry-confirm')
+        self.assertEqual(b.followup('admin',False,'cancel check',1)[0],'records-cancel')
+        b.receive(dict(command='on_stream_start',channel='Test',stream_id=101,codec='opus',**{'from':'admin'}))
+        b.audio_packet(struct.pack('!BII',1,101,1)+b'frame')
+        with patch('listen.recognize',return_value=('confirmed check',.98)):
+            b.receive(dict(command='on_stream_stop',stream_id=101))
+            await asyncio.gather(*b.local_tasks)
+        self.assertEqual(b.queue.get_nowait()[-2],'records-confirm')
+        b.receive(dict(command='on_text_message',channel='Test',message_id=42,text='confirm check',**{'from':'admin'}))
+        self.assertEqual(b.queue.get_nowait()[-2],'records-confirm')
+        b.confirmations['admin',False]=time.monotonic()-1
+        self.assertIsNone(b.followup('admin',False,'confirm check',1))
     def test_dispatch(self):
         from bridge import dispatch_request
         self.assertEqual(dispatch_request('Central, my status.',.98),('desk-status',''))
