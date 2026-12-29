@@ -8,7 +8,7 @@ Central is the private security desk for LAS. Its telephone name is Central Disp
 2. Create a dedicated non-admin Central account in Zello Work. Confirm that the channel supports transcription and private directed messages. Store ZELLO_NETWORK (network slug), ZELLO_CHANNEL, ZELLO_USERNAME and ZELLO_PASSWORD as systemd EnvironmentFile variables in /etc/las-cad/zello.env, root only, mode 0600. The separate /etc/las-cad/central-radio.env contains just LAS_CENTRAL_RADIO. Never copy the CAD mail or Vapi credentials to the bridge. Use Python 3.12 with python3-websockets, espeak-ng and libopus0. The current resampler uses audioop and needs replacement before upgrading to Python 3.13.
 3. In CAD Admin → Integrations → Central Dispatch, enter the exact channel and map each Zello login to its CAD username. Each must have a bound MDT unit. Enter only sites and units authorized for routine property checks. Address matching ignores case and repeated spaces but requires complete matching text. Save in simulation. Start las-central.service on Linode after credentials are provisioned. Confirm that the radio shows connected.
 4. On a test channel with mapped radios, say “Central, ten two.” Refresh status and verify the unit, code and interpretation. Confirm that an unmapped sender, wrong claimed call sign and unrelated channel cannot cause a change. Verify private delivery, actual address read-back, Zello outage behavior, supervisor coverage, duplicate callbacks and the carrier's independent failure routing before operational use. A connected socket does not prove audible delivery. Live enablement requires recent recognized speech and a fresh radio heartbeat. Keep a staffed dispatcher available.
-5. Only after acceptance, enable live mode and assign the tested incoming line. The live assistant can initiate a single-unit routine PATROL assignment when confirmed safe, address-matched and recommended by CAD. Other calls require staff. Emergency callers should contact public 911 directly. No automatic public emergency transfer is configured. Do not rely on voice recognition as the only way to summon help.
+5. Only after acceptance, enable live mode and assign the tested incoming line. The live assistant can initiate a single-unit routine PATROL assignment when confirmed safe, address-matched or postal-area checked, and recommended by CAD. Other calls require staff. Emergency callers should contact public 911 directly. No automatic public emergency transfer is configured. Do not rely on voice recognition as the only way to summon help.
 6. To stop CAD automation, select Stop Central. Separately divert the incoming line to staff and stop las-central.service. Stop Central does not hang up existing calls or change carrier forwarding.
 
 ## Radio examples
@@ -42,7 +42,7 @@ vosk-model-small-en-us-0.15 unpacked under /opt/las-voice. Include listen.py whe
 Both modes decode short radio streams from admin and dylan.sebesta in memory. A high-confidence local channel radio check goes through CAD for mapping verification. The preview
 reads back the recognized code privately and never submits it as an operational command.
 A missing, partial or inconsistent provider transcript cannot authorize an operational change.
-A radio check verifies the connection only. Local recognition alone supports status, assignment, radio checks and time. Operational changes and records require verified provider speech. If sender validation fails use MDT or contact a staffed dispatcher. Any address can be logged in live mode. Unlisted locations require manual assignment.
+A radio check verifies the connection only. Local recognition alone supports status, assignment, radio checks and time. Operational changes and records require verified provider speech. If sender validation fails use MDT or contact a staffed dispatcher. Any address can be logged in live mode. A call without a qualifying location or an eligible unit goes to staff.
 
 ## Dispatcher requests
 Private “Central my status” and “Central my assignment” can read the mapped officer's current CAD data even in simulation.
@@ -50,6 +50,11 @@ No other unit can be selected by voice. Live-only updates use “Central add not
 then “Central confirm update” within 45 seconds. “Central cancel update” drops the pending action.
 A change to the call revision or assignment invalidates the request. Routine closure is limited to single-unit
 on-scene SITE or PATROL calls of priority 4 or lower urgency without modifiers, reports, people, vehicles or priority notes.
-Automatic phone dispatch requires an eligible unit and an exact verified site. Other intake routes to staff.
+A saved site limits assignment to its eligible units. Other routine patrol calls require a caller-confirmed numbered street, city, state, ZIP and callback. Central checks postal locality and CAD availability. Unplotted locations have no distance ranking.
 
 On LAS Dispatch, “Central my status” also returns a private unit status. Assignment details require a direct request. Use Admin → Integrations → Central Dispatch → Approved patrol sites to enter verified coordinates and select eligible radio-mapped patrol units.
+
+## Local records by radio
+Use the private Central conversation, never the shared channel. Speak “Central run person Jane Doe date of birth zero two zero three one nine eight zero” or “Central run North Dakota plate Alpha Bravo Charlie one two three”. For spelling corrections type “run person Jane Doe DOB 1980-02-03” or “run plate ND ABC123”. Verify the read-back and say “Central confirm check” within 45 seconds. Reply “Central cancel check” for an incorrect read-back. Local recognition uses the authenticated direct stream. No person lookup runs until confirmation.
+
+The postal locality list is derived from the zipcodes 1.3.0 dataset on PyPI. It includes active standard ZIPs categorized as North Dakota or Clay County, Minnesota. Postal areas can cross county lines. They do not verify a street address or exact service boundary. Verify the route before travel.

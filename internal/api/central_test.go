@@ -85,7 +85,7 @@ func TestCentralCheck(t *testing.T) {
 	}
 	q := mdtLookupQuery{Kind: "vehicle", Plate: "ZYX987", State: "ND"}
 	run := func(code, id string) string { return d.records(s, "radio", "SEC1", "records-"+code, q, id) }
-	if !strings.Contains(run("start", "1"), "unavailable") {
+	if !strings.Contains(run("start", "1"), "No active assignment") {
 		t.Fatal("unassigned")
 	}
 	must(s.Eng.Dispatch(cad.SystemActor, n, []string{"SEC1"}, nil))
@@ -120,5 +120,13 @@ func TestCentralCheck(t *testing.T) {
 	}
 	if msg := run("confirm", "3"); !strings.Contains(msg, "unavailable") {
 		t.Fatal("replay")
+	}
+}
+
+func TestCentralArea(t *testing.T) {
+	for address, allowed := range map[string]bool{"100 Main St, Fargo, ND 58103": true, "101 Main St, Moorhead, MN 56560": true, "100 Main St, Fargo, MN 56560": false, "Fargo, ND 58103": false, "100 Main St, Minneapolis, MN 55401": false} {
+		if centralServiceAddress(address) != allowed {
+			t.Fatal(address)
+		}
 	}
 }

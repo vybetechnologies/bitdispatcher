@@ -71,18 +71,43 @@ def dispatch_request(words,confidence):
     if note:return 'desk-note',note[1]
     return None
 
+def birth_date(text):
+    from datetime import date
+    parts=text.split()
+    try:
+        if len(parts)==3 and all(p.isdigit() for p in parts):
+            if len(parts[0])==4:y,m,d=parts
+            elif len(parts[2])==4:m,d,y=parts
+            else:return None
+        else:
+            digits=''.join(str(DIGITS.index(p)) if p in DIGITS else '0' if p=='oh' else p for p in parts)
+            if not digits.isdigit() or len(digits)!=8:return None
+            if digits[:2] in ('19','20'):y,m,d=digits[:4],digits[4:6],digits[6:]
+            else:m,d,y=digits[:2],digits[2:4],digits[4:]
+        dob=date(int(y),int(m),int(d))
+        if 1900<=dob.year and dob<=date.today():return dob.isoformat()
+    except ValueError:pass
+    return None
+
 def record_request(words,confidence):
     if not .92<=confidence<=1:return None
     text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
-    if text in ('central confirm check','central confirm'):return 'records-confirm',{}
+    if text in ('central confirm check','central confirmed check','central confirm'):return 'records-confirm',{}
     if text in ('central cancel check','central cancel'):return 'records-cancel',{}
-    m=re.fullmatch(r'central (?:run |check )?person ([a-z ]+) (?:date of birth|dob|born) (\d{4}) (\d{1,2}) (\d{1,2})',text)
-    if m:return 'records-start',dict(kind='person',name=m[1],dob=f'{m[2]}-{m[3]:0>2}-{m[4]:0>2}')
-    m=re.fullmatch(r'central (?:run|check|10 28|ten twenty eight) (?:plate )?(north dakota|minnesota|nd|mn) (?:plate )?(.+)',text)
+    text=re.sub(r'^central (?:can you |please )?(?:run|check) (?:a |the )?', 'central run ',text)
+    m=re.fullmatch(r'central (?:run )?(?:person |name )?([a-z ]+) (?:date of birth|birth date|d o b|dob|born) (.+)',text)
+    if m:
+        dob=birth_date(m[2])
+        if dob:return 'records-start',dict(kind='person',name=m[1],dob=dob)
+        return None
+    m=re.fullmatch(r'central (?:run|10 28|ten twenty eight) (?:(?:license )?plate |tag )?(north dakota|minnesota|nd|mn) (?:(?:license )?plate |tag )?(.+)',text)
     if not m:return None
     plate=''
-    for token in m[2].replace('x ray','xray').split():
-        token={'alfa':'alpha','juliet':'juliett'}.get(token,token)
+    tokens=m[2].replace('x ray','xray').split()
+    if len(tokens)==1 and re.fullmatch('[a-z0-9]{2,10}',tokens[0]) and any(x.isdigit() for x in tokens[0]):
+        tokens=list(tokens[0])
+    for token in tokens:
+        token={'alfa':'alpha','juliet':'juliett','oh':'zero'}.get(token,token)
         if token in ALPHABET:plate+=chr(65+ALPHABET.index(token))
         elif token in DIGITS:plate+=str(DIGITS.index(token))
         elif token.isdigit() or len(token)==1:plate+=token.upper()
@@ -176,6 +201,7 @@ class Bridge:
         self.channel=env['ZELLO_CHANNEL']
         self.seq=0
         self.pending={}
+        self.text_seen={}
         self.decoding=set()
         self.audio={}
         self.local_tasks=set()
@@ -226,6 +252,21 @@ class Bridge:
         if not cmd and m.get('seq') in self.pending:
             f=self.pending[m['seq']]
             if not f.done(): f.set_result(m)
+            return
+        if cmd=='on_text_message' and self.mode=='live' and 'channel' not in m:
+            sender=m.get('username')
+            mid=m.get('message_id')
+            if not sender or sender==self.name or m.get('from',sender)!=sender or not isinstance(mid,int) or m.get('call_id') or m.get('history'):return
+            key=(sender,mid)
+            if key in self.text_seen or self.queue.full():return
+            text=m.get('text','').strip()
+            if not text or len(text)>200:return
+            req=record_request(text if text.lower().startswith('central') else 'central '+text,1)
+            if not req:
+                if not re.search(r'\b(run|check|plate|person|records)\b',text,re.I):return
+                req=('records-help',{})
+            self.text_seen[key]=time.monotonic()
+            self.queue.put_nowait((1,time.time(),uuid.uuid4().hex,True,req[1],'',sender,req[0],''))
             return
         sid=m.get('stream_id')
         if cmd=='on_channel_status' and m.get('channel')==self.channel:
@@ -317,16 +358,33 @@ class Bridge:
 
     async def listen(self,sid,ts,frames):
         # Local grammar recognition never authorizes a CAD mutation.
+        record=None
+        original=self.streams.get(sid)
         try:
             from listen import recognize
             packets=[frame for _,frame in frames]
-            words,confidence=await asyncio.to_thread(recognize,packets,PREVIEW_GRAMMAR)
+            if original and original[2] and self.mode=='live':
+                # Decode the authenticated direct stream itself, never a channel
+                # transcript. A separate confirmation is required for each lookup.
+                raw,score=await asyncio.to_thread(recognize,packets)
+                if raw.startswith('central ') and score>=.45:
+                    draft=record_request(raw,1)
+                    if draft and draft[0]=='records-start':record=draft
+                    elif draft and score>=.92 and raw in ('central confirm check','central confirmed check','central cancel check','central cancel'):
+                        record=draft
+                if not record and re.match(r'^central (?:run|check|confirm check|cancel check|records|ten twenty eight)',raw):
+                    record=('records-help',{})
+            words,confidence=await asyncio.to_thread(recognize,packets,PREVIEW_GRAMMAR) if not record else ('',0)
         except Exception as exc:
             logging.warning('Local recognition unavailable (%s)',type(exc).__name__)
             words,confidence='',0
         stream=self.streams.get(sid)
         if self.mode not in ('shadow','live') or not stream or stream[1]!=ts or time.time()-ts>40:return
         sender,_,direct=stream
+        if record and direct and self.mode=='live' and not self.queue.full():
+            self.streams.pop(sid,None)
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,True,record[1],'',sender,record[0],''))
+            return
         phrase,claimed=parse_identity(words)
         code=command(phrase,confidence)
         action=dispatch_request(phrase,1) if confidence>=.60 and '[unk]' not in phrase else None
@@ -352,7 +410,9 @@ class Bridge:
         if self.mode=='live':
             self.streams.pop(sid,None)
             if self.queue.full() or not (direct or 'central' in phrase.split()):return
-            if not claimed and code in ('10-02','10-36') and confidence>=.60:
+            if code=='records-preview':
+                self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'records-help',''))
+            elif not claimed and code in ('10-02','10-36') and confidence>=.60:
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,code,''))
             else:
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'unclear',''))
@@ -429,6 +489,7 @@ class Bridge:
             now=time.monotonic()
             self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<50}
             self.audio={k:v for k,v in self.audio.items() if k in self.streams and self.mode in ("shadow","live")}
+            self.text_seen={k:v for k,v in self.text_seen.items() if now-v<600}
             self.sent={k:v for k,v in self.sent.items() if now-v<240}
             try:
                 result=await asyncio.to_thread(self.cad,'poll',{})

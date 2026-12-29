@@ -41,11 +41,11 @@ func TestCentral(t *testing.T) {
 	}
 	lat, lon := 46.85, -96.8
 	n := NewIncident{Type: "PATROL", Priority: 4, LocVerified: true, Location: &ng911.Location{Address: "Fixture", Lat: &lat, Lon: &lon}}
-	number, unit, err := e.CentralIntake("test", n, map[string]bool{id: true})
+	number, unit, err := e.CentralIntake("test", n, map[string]bool{id: true}, false)
 	if err != nil || unit != id {
 		t.Fatal("dispatch", number, unit, err)
 	}
-	if again, _, _ := e.CentralIntake("test", n, nil); again != number {
+	if again, _, _ := e.CentralIntake("test", n, nil, false); again != number {
 		t.Fatal("duplicate")
 	}
 	say("g", "10-04")
@@ -64,6 +64,11 @@ func TestCentral(t *testing.T) {
 	}
 	if e.st.Incidents[call].Status != Closed || u.Status != Available {
 		t.Fatal("routine close")
+	}
+	n.Location = &ng911.Location{Address: "100 Test St, Fargo, ND 58103"}
+	n.LocVerified = false
+	if _, assigned, err := e.CentralIntake("street", n, map[string]bool{id: true}, true); err != nil || assigned != id {
+		t.Fatal("unplotted dispatch", assigned, err)
 	}
 	say("l", "10-31")
 	if len(e.st.Emergencies) != 1 {

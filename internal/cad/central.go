@@ -12,7 +12,7 @@ func centralActor(key string) Actor {
 
 // CentralIntake binds a Vapi call ID to a single durable ledger entry, including
 // when the provider retries the tool with a different tool-call ID.
-func (e *Engine) CentralIntake(key string, n NewIncident, allow map[string]bool) (string, string, error) {
+func (e *Engine) CentralIntake(key string, n NewIncident, allow map[string]bool, confirmedStreet bool) (string, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	a := centralActor("phone-" + key)
@@ -20,11 +20,11 @@ func (e *Engine) CentralIntake(key string, n NewIncident, allow map[string]bool)
 		return prior.Number, "", nil
 	}
 	number, err := e.createIncidentLocked(a, n)
-	if err != nil || n.Type != "PATROL" || !n.LocVerified || n.Priority != 4 || len(allow) == 0 {
+	if err != nil || n.Type != "PATROL" || (!n.LocVerified && !confirmedStreet) || n.Priority != 4 || len(allow) == 0 {
 		return number, "", err
 	}
 	in := e.st.Incidents[number]
-	if in == nil || in.Status != Pending || !in.Location.HasPoint() {
+	if in == nil || in.Status != Pending || in.Location == nil || (!in.Location.HasPoint() && (!confirmedStreet || strings.TrimSpace(in.Location.Address) == "")) {
 		return number, "", nil
 	}
 	for _, other := range e.st.Incidents {
@@ -33,12 +33,16 @@ func (e *Engine) CentralIntake(key string, n NewIncident, allow map[string]bool)
 		}
 	}
 	rec, err := e.st.recommend(number, e.now(), nil, "Central")
+	if err != nil {
+		return number, "", err
+	}
 	for _, line := range rec.Lines {
 		if line.Short > 0 {
 			return number, "", nil
 		}
 	}
-	if err != nil || len(rec.Warnings) > 0 || len(rec.Units) != 1 {
+	unplotted := confirmedStreet && !in.Location.HasPoint() && len(rec.Warnings) == 1 && rec.Warnings[0] == noMapRanking
+	if (len(rec.Warnings) > 0 && !unplotted) || len(rec.Units) != 1 {
 		return number, "", nil
 	}
 	id := rec.Units[0]
@@ -46,7 +50,11 @@ func (e *Engine) CentralIntake(key string, n NewIncident, allow map[string]bool)
 	if !allow[id] || u == nil || u.Status != Available || u.Incident != "" || u.Emergency != "" || u.Type != "patrol" {
 		return number, "", nil
 	}
-	if err = e.dispatchLocked(a, number, rec.Units, rec.Units, "Central verified patrol", rec.Plan, ""); err != nil {
+	reason := "Central verified patrol"
+	if unplotted {
+		reason = "Central caller-confirmed address. No distance ranking."
+	}
+	if err = e.dispatchLocked(a, number, rec.Units, rec.Units, reason, rec.Plan, ""); err != nil {
 		return number, "", err
 	}
 	return number, id, nil

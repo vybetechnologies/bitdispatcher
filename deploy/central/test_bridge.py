@@ -22,6 +22,29 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
             row=self.b.queue.get_nowait()
             self.assertEqual(row[3],direct)
             self.assertEqual(bool(row[4]),direct)
+    async def test_direct_records(self):
+        from bridge import record_request
+        b=self.b
+        b.mode='live'
+        request='central run person jane doe date of birth zero two zero three one nine eight zero'
+        self.assertEqual(record_request(request,1)[1]['dob'],'1980-02-03')
+        self.assertIsNone(record_request('central run person jane doe dob 02/30/1980',1))
+        for i,(spoken,score,expect) in enumerate([(request,.63,'records-start'),('central confirm check',.70,'records-help'),('central confirm check',.99,'records-confirm'),('central confirmed check',1,'records-confirm')]):
+            b.receive(dict(command='on_stream_start',username='admin',stream_id=i,codec='opus'))
+            b.audio_packet(struct.pack('!BII',1,i,1)+b'frame')
+            with patch('listen.recognize',return_value=(spoken,score)):
+                b.receive(dict(command='on_stream_stop',stream_id=i))
+                await asyncio.gather(*b.local_tasks)
+            item=b.queue.get_nowait()
+            self.assertEqual((item[3],item[-3],item[-2]),(True,'admin',expect))
+        msg=dict(command='on_text_message',username='admin',message_id=22,text='run plate ND ABC123')
+        b.receive(dict(msg,channel='Test'))
+        b.receive(dict(msg,**{'from':'other'}))
+        self.assertTrue(b.queue.empty())
+        b.receive(msg);b.receive(msg)
+        self.assertEqual(b.queue.get_nowait()[4]['plate'],'ABC123')
+        self.assertTrue(b.queue.empty())
+
     def test_dispatch(self):
         from bridge import dispatch_request
         self.assertEqual(dispatch_request('Central, my status.',.98),('desk-status',''))

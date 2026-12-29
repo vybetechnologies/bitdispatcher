@@ -51,6 +51,8 @@ var dangerWords = regexp.MustCompile("(?i)\\b(shoot\\w*|gun\\w*|weapon\\w*|knife
 
 const centralGreeting = "Central Dispatch. This is the automated dispatcher for Lakes Area Security. If this is an emergency, call nine one one now. What is the address where you need security?"
 
+var needsStaff = regexp.MustCompile(`(?i)\b(break.in|burglary|trespass\w*|suspicious person|intruder|confront\w*|theft|domestic|alarm|disturbance|unknown risk)\b`)
+
 func centralSpell(id string) string {
 	alphabet := strings.Fields("Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima Mike November Oscar Papa Quebec Romeo Sierra Tango Uniform Victor Whiskey X-ray Yankee Zulu")
 	var words []string
@@ -344,11 +346,13 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 	allow := map[string]bool{}
 	if urgent {
 		n.Priority = 1
-	} else if x.Kind == "patrol" && x.Confirmed && x.Callback != "" && time.Since(d.lastRadio) < 15*time.Second {
+	} else if x.Kind == "patrol" && !needsStaff.MatchString(x.Summary) && x.Confirmed && x.Callback != "" && time.Since(d.lastRadio) < 15*time.Second {
+		matchedSite := false
 		for _, site := range d.config.Sites {
 			if centralAddress(site.Address) != centralAddress(x.Address) {
 				continue
 			}
+			matchedSite = true
 			n.Type = "PATROL"
 			n.Priority = 4
 			n.LocVerified = true
@@ -365,8 +369,20 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 			}
 			break
 		}
+		if !matchedSite && centralServiceAddress(x.Address) && len(regexp.MustCompile("[^0-9]").ReplaceAllString(x.Callback, "")) >= 10 {
+			n.Type = "PATROL"
+			n.Priority = 4
+			n.Narrative += " · Caller confirmed address. No map pin. Verify route before travel."
+			patrol := s.centralPatrolUnits()
+			for _, account := range d.config.Accounts {
+				unit := s.Auth.MDTUnitFor(account)
+				if unit != "" && patrol[unit] == account {
+					allow[unit] = true
+				}
+			}
+		}
 	}
-	number, unit, err := s.Eng.CentralIntake(id, n, allow)
+	number, unit, err := s.Eng.CentralIntake(id, n, allow, n.Type == "PATROL" && !n.LocVerified)
 	if err == nil && unit != "" {
 		return "A security unit was assigned. Arrival and acknowledgment are not confirmed. Do not give an ETA."
 	}

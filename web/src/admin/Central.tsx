@@ -128,8 +128,7 @@ export default function Central() {
           )}
           <p className="text-slate-400">
             Radio call sign · Central. Simulation makes no CAD changes. Live
-            mode dispatches confirmed routine patrol requests only at listed
-            sites. Other requests require staff. Changing modes does not change
+            mode can assign confirmed routine patrol requests across the LAS service area. Other requests require staff. Changing modes does not change
             carrier forwarding.
           </p>
           <label className="label">
@@ -179,9 +178,9 @@ export default function Central() {
           >
             Add radio
           </button>
-          <h3 className="font-semibold">Approved patrol sites · {sites.length}</h3>
-          <p className="text-slate-300">Add a contracted address and verified coordinates. Central can assign an available, mapped patrol unit only when the caller confirms the exact address. Save in simulation to review coverage before activation.</p>
-          {!sites.length && <p className="text-amber-300">No coverage configured. Automatic patrol assignment is unavailable.</p>}
+          <h3 className="font-semibold">Patrol site overrides · {sites.length}</h3>
+          <p className="text-slate-300">Set verified coordinates and limit eligible units for a specific address. Other routine calls use the caller-confirmed street, city, state and ZIP. Without coordinates, CAD cannot rank units by distance.</p>
+          {!sites.length && <p className="text-amber-300">No overrides. All available mapped patrol units are eligible for routine calls in supported postal areas.</p>}
           {sites.map((site, i) => (
             <div
               key={i}

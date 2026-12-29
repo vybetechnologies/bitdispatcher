@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	
+
 	"time"
 )
 
@@ -70,19 +70,22 @@ func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQ
 	}
 	c := d.checks[sender]
 	delete(d.checks, sender)
+	if code == "records-help" {
+		return "Central. Send a private message. Run person, full name, birth date. Or run plate, state, plate number. Repeat the request."
+	}
 	if code == "records-cancel" {
 		return "Central. Check cancelled."
 	}
 	var call string
 	s.Eng.Read(func(st *cad.State) { call = activeRadioCall(st, unit) })
 	if call == "" {
-		return unavailable
+		return "Central. No active assignment. Use MDT for patrol checks."
 	}
 	now := time.Now()
 	if code == "records-start" {
 		prompt := checkPrompt(q)
 		if prompt == "" {
-			return unavailable
+			return "Central. Repeat the full name and birth date, or state and plate."
 		}
 		q.Purpose = "assigned-call"
 		d.checks[sender] = radioCheck{user, unit, call, now.Add(45 * time.Second), false, q}

@@ -136,7 +136,7 @@ func (s *State) recommend(number string, now time.Time, tf TravelFunc, label str
 	hasPoint := in.Location.HasPoint()
 	if !hasPoint {
 		r.Notes = append(r.Notes, "The incident has no map position, so units are not ranked by distance: place it on the map")
-		r.Warnings = append(r.Warnings, "No map position: the units are not ranked by distance")
+		r.Warnings = append(r.Warnings, noMapRanking)
 	} else if in.Location.Radius > 150 {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("The location is uncertain (±%.0f m): confirm it before sending", in.Location.Radius))
 	} else if !in.LocVerified && in.Location.Address == "" {
@@ -423,3 +423,5 @@ func mainRoads(via []string, n int) []string {
 	}
 	return via[:n]
 }
+
+const noMapRanking = "No map position: the units are not ranked by distance"
