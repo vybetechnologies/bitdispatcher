@@ -186,8 +186,25 @@ class Bridge:
                 logging.warning('Simulation: inbound audio stream')
         if cmd!='on_transcription' or sid not in self.streams: return
         if self.mode=='shadow':logging.warning('Simulation: transcription received')
-        sender,ts,direct=self.streams.pop(sid)
-        if m.get('sender')!=sender or m.get('truncated') or time.time()-ts>40: return
+        sender,ts,direct=self.streams[sid]
+        if self.mode=='shadow':
+            logging.warning('Simulation: sender=%s partial=%s stale=%s confidence=%s',
+                'exact' if m.get('sender')==sender else 'missing' if not m.get('sender') else
+                'case' if str(m['sender']).casefold()==sender.casefold() else 'different',
+                bool(m.get('truncated')),time.time()-ts>40,m.get('confidence') if isinstance(m.get('confidence'),(float,int)) else 'missing')
+        if m.get('truncated') or time.time()-ts>40:return
+        # A fixed radio test is addressed only to the original Zello stream
+        # account. Never forward a mismatched transcript to CAD.
+        if self.mode=='shadow' and sender in ('admin','dylan.sebesta'):
+            phrase=' '.join(re.sub('[^a-z0-9 ]',' ',m.get('text','').lower()).split())
+            check=phrase in ('central radio check','central ten two','central ten to','central ten too','central 10 02','central 10 2','central 102','central 1002')
+            logging.warning('Simulation: fixed check phrase=%s',check)
+            if check and .65<=float(m.get('confidence',0))<=1 and (sender!=m.get('sender') or float(m['confidence'])<.88):
+                self.streams.pop(sid)
+                self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'10-02',''))
+                return
+        if m.get('sender')!=sender:return
+        self.streams.pop(sid)
         text=m.get('text','').strip()
         match=re.fullmatch(r'(.+?)\s+at\s+(.+)',text,re.I)
         words,claimed=parse_identity(match[1] if match else text)
@@ -218,6 +235,11 @@ class Bridge:
             _,ts,key,direct,query,claimed,sender,code,place=await self.queue.get()
             if time.time()-ts>40:continue
             try:
+                if direct=='check-only':
+                    if self.mode=='shadow' and (await asyncio.to_thread(self.cad,'poll',{}))['mode']=='shadow':
+                        await self.speak(sender,'Central. Ten four. Simulation only.',True)
+                        logging.warning('Simulation: private test sent to stream origin')
+                    continue
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
                 if (self.mode=='shadow' and res.get('live') is False and code=='10-02'

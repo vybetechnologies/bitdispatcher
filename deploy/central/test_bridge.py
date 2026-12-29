@@ -44,6 +44,26 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.receive(start);b.receive(tx);b.receive(tx)
         self.assertEqual(b.queue.qsize(),1)
         self.assertEqual(b.queue.get_nowait()[-3:],('officer','10-92','Test Street'))
+    def test_partial_transcription(self):
+        b=self.b
+        b.mode='shadow'
+        b.receive(dict(command='on_stream_start',channel='Test',stream_id=1,**{'from':'officer'}))
+        tx=dict(command='on_transcription',stream_id=1,text='Central radio check',confidence=.98)
+        b.receive(dict(tx,sender='officer',truncated=True))
+        b.receive(dict(tx,sender='other'))
+        self.assertTrue(b.queue.empty())
+        b.receive(dict(tx,sender='officer'))
+        self.assertEqual(b.queue.get_nowait()[-2],'10-02')
+    def test_fixed_check(self):
+        b=self.b
+        b.mode='shadow'
+        b.receive(dict(command='on_stream_start',channel='Test',stream_id=1,**{'from':'admin'}))
+        tx=dict(command='on_transcription',sender='other',stream_id=1,text='Central radio check',confidence=.81)
+        b.receive(dict(tx,text='Central on scene'))
+        self.assertTrue(b.queue.empty())
+        b.receive(tx)
+        item=b.queue.get_nowait()
+        self.assertEqual((item[3],item[-3]),('check-only','admin'))
     async def test_simulation(self):
         import time
         from unittest.mock import AsyncMock
