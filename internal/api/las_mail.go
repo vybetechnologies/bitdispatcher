@@ -94,6 +94,7 @@ func (s *Server) emailRoutes() {
 		ctx, cancel := context.WithCancel(context.Background())
 		m := &lasMailer{key: key, from: from, client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, queue: make(chan lasMail, 128), stop: cancel}
 		s.mailer = m
+		active := s.activeAlert(ctx, os.Getenv("LAS_ACTIVE911_TO"))
 		events := s.Eng.Subscribe()
 		go func() {
 			defer s.Eng.Unsubscribe(events)
@@ -102,6 +103,9 @@ func (s *Server) emailRoutes() {
 				case <-ctx.Done():
 					return
 				case n := <-events:
+					if active != nil {
+						active(n)
+					}
 					subject := operationsMail[n.Type]
 					if n.CitationChange != "" {
 						subject = n.CitationChange

@@ -55,14 +55,16 @@ func problem(field, format string, a ...any) error {
 
 // Notice tells subscribers the state changed.
 type Notice struct {
-	CivilUser      string `json:"-"`
-	CitationChange string `json:"-"`
-	Seq            uint64 `json:"seq"`
-	Type           string `json:"type"`
-	Inc            string `json:"incident,omitempty"`
-	Unit           string `json:"unit,omitempty"`
-	Call           string `json:"call,omitempty"`
-	Actor          string `json:"actor"`
+	CivilAssignment string `json:"-"`
+	DispatchUnits   string `json:"-"`
+	CivilUser       string `json:"-"`
+	CitationChange  string `json:"-"`
+	Seq             uint64 `json:"seq"`
+	Type            string `json:"type"`
+	Inc             string `json:"incident,omitempty"`
+	Unit            string `json:"unit,omitempty"`
+	Call            string `json:"call,omitempty"`
+	Actor           string `json:"actor"`
 }
 
 // Engine is the dispatch core.
@@ -202,6 +204,13 @@ func (e *Engine) write(a Actor, typ string, r refs, data any) (ledger.Event, err
 	if ev.At.After(e.lastAt) {
 		e.lastAt = ev.At
 	}
+	civilAssignment := ""
+	if x, ok := data.(CivilAction); ok && typ == EvCivil && x.Kind == "Assign" {
+		old := e.st.Civil.Jobs[x.Job]
+		if old == nil || old.Assigned != x.User || old.Status == "Declined" {
+			civilAssignment = x.Job
+		}
+	}
 	previousStatus := ""
 	if c, ok := data.(Citation); ok && typ == EvCitation {
 		if old := e.st.Citations[c.Number]; old != nil {
@@ -214,6 +223,10 @@ func (e *Engine) write(a Actor, typ string, r refs, data any) (ledger.Event, err
 	n := Notice{Seq: ev.Seq, Type: typ, Inc: r.Incident, Unit: r.Unit, Call: r.Call, Actor: a.User}
 	if x, ok := data.(CivilAction); ok {
 		n.CivilUser = x.User
+		n.CivilAssignment = civilAssignment
+	}
+	if x, ok := data.(dispatchData); ok && typ == EvIncDispatch {
+		n.DispatchUnits = strings.Join(x.Units, ", ")
 
 	}
 	if c, ok := data.(Citation); ok && typ == EvCitation {

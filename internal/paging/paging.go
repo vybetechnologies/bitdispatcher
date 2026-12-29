@@ -792,3 +792,6 @@ func Kinds() []KindInfo {
 			"E-mails the dispatch to your Active911 agency address in the Cadpage labelled format."},
 	}
 }
+
+// Active911Message builds the Cadpage body for a managed email transport.
+func Active911Message(p Page) string { return active911Body(p) }
