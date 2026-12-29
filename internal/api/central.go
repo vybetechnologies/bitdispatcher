@@ -36,6 +36,7 @@ type centralConfig struct {
 }
 type centralDesk struct {
 	sync.Mutex
+	checks      map[string]radioCheck
 	config      centralConfig
 	codes       map[string]string
 	lastRadio   time.Time
@@ -80,6 +81,7 @@ func (s *Server) centralRoutes() {
 	phone, radio := os.Getenv("LAS_CENTRAL_VAPI"), os.Getenv("LAS_CENTRAL_RADIO")
 	fallback := os.Getenv("LAS_CENTRAL_TRANSFER")
 	ready := len(phone) >= 32 && len(radio) >= 32 && phone != radio && regexp.MustCompile("^\\+1[0-9]{10}$").MatchString(fallback)
+	d.recordRoute(s)
 	s.handle("GET /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, _ cad.Actor) {
 		d.Lock()
 		defer d.Unlock()
@@ -133,6 +135,7 @@ func (s *Server) centralRoutes() {
 			d.lastPreview = ""
 			d.lastRadio = time.Time{}
 		}
+		d.checks = nil
 		d.config = c
 		slog.Info("Central settings updated", "by", a.User, "mode", c.Mode)
 		writeJSON(w, 200, c)
@@ -189,6 +192,8 @@ func (s *Server) centralRoutes() {
 	}))
 	s.mux.HandleFunc("POST /api/central/radio", protect(radio, func(w http.ResponseWriter, r *http.Request) {
 		var x struct {
+			Direct                                    bool
+			Query                                     mdtLookupQuery
 			ID, Channel, Sender, Code, Place, Claimed string
 			At                                        int64
 		}
@@ -206,6 +211,14 @@ func (s *Server) centralRoutes() {
 		}
 		if x.Claimed != "" && x.Claimed != unit && x.Code != "10-31" && x.Code != "10-57" {
 			writeJSON(w, 200, map[string]any{"reply": "Central. Unit mismatch. Check your radio assignment.", "live": d.config.Mode == "live"})
+			return
+		}
+		if strings.HasPrefix(x.Code, "records-") {
+			msg := "Central. Use a private message for records."
+			if x.Direct && d.config.Mode == "live" {
+				msg = d.records(s, x.Sender, unit, x.Code, x.Query, x.ID)
+			}
+			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live"})
 			return
 		}
 		msg := d.respond(s, x.ID, unit, x.Code, x.Place)

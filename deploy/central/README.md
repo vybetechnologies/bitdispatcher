@@ -23,3 +23,14 @@ Central is the private security desk for LAS. Its telephone name is Central Disp
 ## Verification
 
 Run Go tests in internal/api and internal/cad. Run CENTRAL_AUDIO_TEST=1 python3 -B -m unittest from the bridge directory on Linux for simulated radio traffic and real Opus generation. The bridge does not store recorded radio audio. Provider retention and phone carrier policies must be verified separately.
+
+## Private LAS checks
+
+Use the Central one-to-one contact while assigned to an active incident in live mode.
+Say “Central run North Dakota plate Alpha Bravo one two” or “Central run person Jane Doe DOB 1980-02-03”.
+Plate checks accept ND and MN. Person checks require the transcript to contain a numeric year, month and day.
+Listen to the prompt, then say “Central confirm check” within 45 seconds or “Central cancel”.
+Use Load Central check in MDT records within two minutes. The same assignment must remain active.
+Results use the local MDT filters and exact matches only. No external or warrant database query is made.
+A records notice can include an informational tag. Verify details in MDT. No match does not establish clearance.
+Shadow mode suppresses searches and replies. Test channel reception with “Central ten two” before live use.

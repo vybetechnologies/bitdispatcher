@@ -48,6 +48,25 @@ def parse_identity(transcript):
         digits=''.join(str(DIGITS.index(v)) for v in parts)
     return 'central '+m[5], '12-'+chr(65+ALPHABET.index(m[2]))+'-'+digits
 
+def record_request(words,confidence):
+    if not .92<=confidence<=1:return None
+    text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+    if text in ('central confirm check','central confirm'):return 'records-confirm',{}
+    if text in ('central cancel check','central cancel'):return 'records-cancel',{}
+    m=re.fullmatch(r'central (?:run |check )?person ([a-z ]+) (?:date of birth|dob|born) (\d{4}) (\d{1,2}) (\d{1,2})',text)
+    if m:return 'records-start',dict(kind='person',name=m[1],dob=f'{m[2]}-{m[3]:0>2}-{m[4]:0>2}')
+    m=re.fullmatch(r'central (?:run|check|10 28|ten twenty eight) (?:plate )?(north dakota|minnesota|nd|mn) (?:plate )?(.+)',text)
+    if not m:return None
+    plate=''
+    for token in m[2].replace('x ray','xray').split():
+        token={'alfa':'alpha','juliet':'juliett'}.get(token,token)
+        if token in ALPHABET:plate+=chr(65+ALPHABET.index(token))
+        elif token in DIGITS:plate+=str(DIGITS.index(token))
+        elif token.isdigit() or len(token)==1:plate+=token.upper()
+        else:return None
+    state='ND' if m[1] in ('nd','north dakota') else 'MN'
+    return 'records-start',dict(kind='vehicle',state=state,plate=plate)
+
 def command(transcript, confidence):
     text = ' '.join(re.sub(r'[^a-z0-9 ]',' ',transcript.lower()).split())
     if not text.startswith('central '):
@@ -126,13 +145,14 @@ class Bridge:
             return msg
         finally:
             self.pending.pop(seq,None)
-    async def speak(self,to,text):
+    async def speak(self,to,text,direct=False):
         if not to or not self.online.is_set(): raise RuntimeError('No private recipient')
         frames=await asyncio.to_thread(voice,text)
         async with self.output:
             header=base64.b64encode(struct.pack('<HBB',16000,1,20)).decode()
-            reply=await self.send('start_stream',channel=self.channel,type='audio',
-                codec='opus',codec_header=header,packet_duration=20,**{'for':to})
+            target={'username':to} if direct else {'channel':self.channel,'for':to}
+            reply=await self.send('start_stream',type='audio',
+                codec='opus',codec_header=header,packet_duration=20,**target)
             sid=reply['stream_id']
             try:
                 start=time.monotonic()
@@ -141,7 +161,7 @@ class Bridge:
                     await asyncio.sleep(max(0,start+(i+1)*.02-time.monotonic()))
             finally:
                 self.seq+=1
-                await self.ws.send(json.dumps(dict(command='stop_stream',seq=self.seq,channel=self.channel,stream_id=sid)))
+                await self.ws.send(json.dumps(dict(command='stop_stream',seq=self.seq,stream_id=sid,**({'username':to} if direct else {'channel':self.channel}))))
     def receive(self,m):
         cmd=m.get('command')
         if not cmd and m.get('seq') in self.pending:
@@ -156,9 +176,12 @@ class Bridge:
             self.streams.pop(sid,None)
             if (m.get('channel')==self.channel and m.get('from') and m['from']!=self.name
                 and not m.get('message_id') and m.get('for') in (None,'',self.name)):
-                self.streams[sid]=(m['from'],time.time())
+                self.streams[sid]=(m['from'],time.time(),False)
+            elif ('channel' not in m and m.get('username') and m['username']!=self.name
+                  and not m.get('message_id') and m.get('from',m['username'])==m['username']):
+                self.streams[sid]=(m['username'],time.time(),True)
         if cmd!='on_transcription' or sid not in self.streams: return
-        sender,ts=self.streams.pop(sid)
+        sender,ts,direct=self.streams.pop(sid)
         if m.get('sender')!=sender or m.get('truncated') or time.time()-ts>40: return
         text=m.get('text','').strip()
         match=re.fullmatch(r'(.+?)\s+at\s+(.+)',text,re.I)
@@ -169,8 +192,15 @@ class Bridge:
         if match:
             if code in ('10-88','10-91','10-92'):place=match[2][:180]
             elif code not in ('10-31','10-57'):code='unclear'
+        query={}
+        if not match and code=='unclear':
+            req=record_request(words,float(m.get('confidence',0)))
+            if req:
+                code,query=req
+                if not direct:query={}
+        if direct and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
         level=0 if code in ('10-31','10-57') else 1
-        self.queue.put_nowait((level,ts,uuid.uuid4().hex,claimed,sender,code,place))
+        self.queue.put_nowait((level,ts,uuid.uuid4().hex,direct,query,claimed,sender,code,place))
     async def rx(self):
         async for packet in self.ws:
             if isinstance(packet,str):
@@ -178,15 +208,16 @@ class Bridge:
         raise ConnectionError('Zello disconnected')
     async def radio(self):
         while True:
-            _,ts,key,claimed,sender,code,place=await self.queue.get()
+            _,ts,key,direct,query,claimed,sender,code,place=await self.queue.get()
             if time.time()-ts>40:continue
             try:
-                res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
+                res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
                 if code=='10-09' and sender in self.last and time.monotonic()-self.last[sender][0]<60:
                     text=self.last[sender][1]
                 if self.mode=='live' and res.get('live') is True:
-                    await self.speak(sender,text)
+                    await self.speak(sender,text,direct)
+                    if code.startswith('records-'):continue
                     if code!='10-09':self.last[sender]=(time.monotonic(),text)
             except Exception as exc:
                 logging.warning('Radio command unavailable (%s)',type(exc).__name__)
@@ -211,8 +242,9 @@ class Bridge:
             await asyncio.sleep(2)
     async def login(self):
         await self.send('logon',username=self.name,password=self.env['ZELLO_PASSWORD'],
-                        channels=[self.channel],features={'transcriptions':True})
+                        channels=[self.channel],features={'transcriptions':True,'direct_messages':True})
         await asyncio.wait_for(self.online.wait(),20)
+        logging.warning('Central connected to configured dispatch channel')
         await self.dispatch()
     async def run(self):
         import websockets

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/biodream-llc/bitdispatcher/internal/auth"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 	"net/http/httptest"
 	"os"
@@ -58,5 +59,48 @@ func TestCentralRouting(t *testing.T) {
 	x, _ := json.Marshal(map[string]any{"Sender": "unknown", "Channel": "LAS", "Code": "10-08", "ID": "msg", "At": time.Now().Unix()})
 	if post("radio", "R", string(x)).Code != 403 {
 		t.Fatal("unmapped")
+	}
+}
+
+func TestCentralCheck(t *testing.T) {
+	ts, s, _ := newServer(t)
+	s.LAS = true
+	pw := auth.GeneratePassword()
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Auth.Save("officer", "Officer", auth.Field, pw, false))
+	must(s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: "SEC1", Type: "patrol", Agency: "LAS"}))
+	must(s.Auth.SetMDTUnit("officer", "SEC1"))
+	n, err := s.Eng.CreateIncident(cad.SystemActor, cad.NewIncident{Type: "OTHER"})
+	must(err)
+	_, err = s.Eng.SaveVehicle(cad.SystemActor, n, cad.Vehicle{Plate: "ZYX987", State: "ND", Role: "involved", Owner: "PRIVATE OWNER"})
+	must(err)
+	d := centralDesk{config: centralConfig{Mode: "live", Accounts: map[string]string{"radio": "officer"}}, seen: map[string]bool{}}
+	d.recordRoute(s)
+	q := mdtLookupQuery{Kind: "vehicle", Plate: "ZYX987", State: "ND"}
+	run := func(code, id string) string { return d.records(s, "radio", "SEC1", "records-"+code, q, id) }
+	if !strings.Contains(run("start", "1"), "unavailable") {
+		t.Fatal("unassigned")
+	}
+	must(s.Eng.Dispatch(cad.SystemActor, n, []string{"SEC1"}, nil))
+	if msg := run("start", "2"); !strings.Contains(msg, "Zulu") {
+		t.Fatal(msg)
+	}
+	field := login(t, ts, "officer", pw)
+	load := func() (int, []byte) { return field.do("POST", "/api/mdt/central-check", map[string]any{}, true) }
+	if code, _ := load(); code != 404 {
+		t.Fatal(code)
+	}
+	if msg := run("confirm", "3"); !strings.Contains(msg, "Possible LAS match") || strings.Contains(msg, "PRIVATE") {
+		t.Fatal(msg)
+	}
+	if code, body := load(); code != 200 || !strings.Contains(string(body), "ZYX987") {
+		t.Fatal(code, string(body))
+	}
+	if msg := run("confirm", "3"); !strings.Contains(msg, "unavailable") {
+		t.Fatal("replay")
 	}
 }

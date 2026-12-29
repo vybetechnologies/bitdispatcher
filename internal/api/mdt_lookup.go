@@ -176,86 +176,10 @@ func (s *Server) mdtLookupRoutes() {
 			fail(w, 422, "choose persons or vehicles")
 			return
 		}
-		hits := []mdtLookupHit{}
+		var hits []mdtLookupHit
+		var agency string
 		now := s.Eng.Now()
-		agency := ""
-		s.Eng.Read(func(st *cad.State) {
-			own := st.Units[unit]
-			if own == nil {
-				return
-			}
-			agency = own.Agency
-			for _, in := range st.Incidents {
-				if in.Agency != "" && !strings.EqualFold(in.Agency, own.Agency) {
-					continue
-				}
-				// The mobile lookup deliberately excludes juvenile and medical records, even for owner sessions.
-				if slices.ContainsFunc(in.Modifiers, func(v string) bool { return strings.EqualFold(v, "JUVENILE") }) {
-					continue
-				}
-				if ct := st.CallTypes[in.Type]; ct != nil && ct.Discipline == "ems" || slices.Contains([]string{"BRTH", "CARD", "CHEST", "FALL", "OD", "TRANSFER", "SICK", "STROKE"}, in.Type) {
-					continue
-				}
-				if q.Kind == "person" {
-					for _, p := range in.Persons {
-						if p.RecordID != "" {
-							if _, ok := st.LASRecords[p.RecordID]; ok {
-								continue
-							}
-						}
-						if p.Removed || strings.EqualFold(p.Role, "patient") || slices.ContainsFunc(p.Roles, func(role string) bool { return strings.EqualFold(role, "patient") }) || lookupMinor(p.DOB, p.ApproxAge, now) || !lookupNameMatches(name, p) || q.DOB != "" && p.DOB != q.DOB {
-							continue
-						}
-						display := p.Name
-						if display == "" {
-							display = strings.TrimSpace(strings.Join([]string{p.First, p.Middle, p.Last, p.Suffix}, " "))
-						}
-						description := []string{}
-						for _, part := range []struct{ label, value string }{{"Height", p.Height}, {"Weight", p.Weight}, {"Hair", p.Hair}, {"Eyes", p.Eyes}} {
-							if part.value != "" {
-								description = append(description, part.label+": "+part.value)
-							}
-						}
-						p.Returns = nil
-						hits = append(hits, mdtLookupHit{Person: &p, Record: p.ID, Incident: in.Number, Seen: in.Created, Name: display, DOB: p.DOB, Sex: p.Sex, Description: strings.Join(description, " · "), Safety: p.Safety})
-					}
-				} else {
-					for _, v := range in.Vehicles {
-						if v.Removed || plate != "" && !strings.Contains(lookupID(v.Plate), plate) || vin != "" && !strings.Contains(lookupID(v.VIN), vin) || q.State != "" && !strings.EqualFold(v.State, q.State) {
-							continue
-						}
-						hits = append(hits, mdtLookupHit{Cautions: v.Cautions, Ownership: v.Ownership, OwnerName: v.OwnerName, Record: v.ID, Incident: in.Number, Seen: in.Created, Plate: v.Plate, State: v.State, VIN: v.VIN, Year: v.Year, Make: v.Make, Model: v.Model, Color: v.Color, Body: v.Body})
-					}
-				}
-			}
-			for _, r := range st.LASRecords {
-				if r.Archived || r.Restricted || r.Kind != q.Kind || (r.Agency != "" && !strings.EqualFold(r.Agency, own.Agency)) {
-					continue
-				}
-				if q.Kind == "person" {
-					p := cad.LASRecordPerson(r)
-					flags := []*cad.Flag{}
-					for _, f := range st.LASPersonFlags(r.ID, p, now) {
-						flags = append(flags, st.FlagFor(f, cad.DutyOf(a), a.Role))
-					}
-					if lookupMinor(r.DOB, p.ApproxAge, now) || !lookupNameMatches(name, p) || (q.DOB != "" && q.DOB != r.DOB) {
-						continue
-					}
-					refs := []cad.PersonRef{}
-					for _, ref := range st.LASPersonRefs(r.ID) {
-						if in := st.Incidents[ref.Incident]; in != nil && (in.Agency == "" || strings.EqualFold(in.Agency, own.Agency)) {
-							refs = append(refs, ref)
-						}
-					}
-					hits = append(hits, mdtLookupHit{Associates: s.personAssociates(st, r.ID, own.Agency, a, now), Flags: flags, Person: &p, Incidents: refs, Source: lasLookupSource(r), Record: r.ID, Seen: r.Updated, Name: r.Name, DOB: r.DOB, Sex: r.Sex, Description: r.Description, Safety: r.Safety || len(flags) > 0})
-				} else {
-					if plate != "" && !strings.Contains(lookupID(r.Plate), plate) || vin != "" && !strings.Contains(lookupID(r.VIN), vin) || q.State != "" && !strings.EqualFold(q.State, r.State) {
-						continue
-					}
-					hits = append(hits, mdtLookupHit{RegisteredOwner: s.mdtRegisteredOwner(st, r.RegisteredOwnerID, own.Agency, a, now), Cautions: r.Cautions, Ownership: r.Ownership, OwnerName: r.OwnerName, Source: lasLookupSource(r), Record: r.ID, Seen: r.Updated, Plate: r.Plate, State: r.State, VIN: r.VIN, Year: r.Year, Make: r.Make, Model: r.Model, Color: r.Color, Body: r.Body, Description: r.Description, Safety: r.Safety})
-				}
-			}
-		})
+		s.Eng.Read(func(st *cad.State) { hits, agency = s.localLookup(st, unit, a, q, now) })
 		providerMessage := ""
 		if q.Kind == "person" && len(hits) == 0 {
 			records, message := s.enformionFallback(r.Context(), a, q.Name, q.DOB, agency)
@@ -304,4 +228,88 @@ func lasLookupSource(r cad.LASRecord) string {
 		return r.Source
 	}
 	return "LAS directory"
+}
+
+func (s *Server) localLookup(st *cad.State, unit string, a cad.Actor, q mdtLookupQuery, now time.Time) ([]mdtLookupHit, string) {
+	name, plate, vin := lookupName(q.Name), lookupID(q.Plate), lookupID(q.VIN)
+	hits := []mdtLookupHit{}
+
+	agency := ""
+
+	own := st.Units[unit]
+	if own == nil {
+		return nil, ""
+	}
+	agency = own.Agency
+	for _, in := range st.Incidents {
+		if in.Agency != "" && !strings.EqualFold(in.Agency, own.Agency) {
+			continue
+		}
+		// The mobile lookup deliberately excludes juvenile and medical records, even for owner sessions.
+		if slices.ContainsFunc(in.Modifiers, func(v string) bool { return strings.EqualFold(v, "JUVENILE") }) {
+			continue
+		}
+		if ct := st.CallTypes[in.Type]; ct != nil && ct.Discipline == "ems" || slices.Contains([]string{"BRTH", "CARD", "CHEST", "FALL", "OD", "TRANSFER", "SICK", "STROKE"}, in.Type) {
+			continue
+		}
+		if q.Kind == "person" {
+			for _, p := range in.Persons {
+				if p.RecordID != "" {
+					if _, ok := st.LASRecords[p.RecordID]; ok {
+						continue
+					}
+				}
+				if p.Removed || strings.EqualFold(p.Role, "patient") || slices.ContainsFunc(p.Roles, func(role string) bool { return strings.EqualFold(role, "patient") }) || lookupMinor(p.DOB, p.ApproxAge, now) || !lookupNameMatches(name, p) || q.DOB != "" && p.DOB != q.DOB {
+					continue
+				}
+				display := p.Name
+				if display == "" {
+					display = strings.TrimSpace(strings.Join([]string{p.First, p.Middle, p.Last, p.Suffix}, " "))
+				}
+				description := []string{}
+				for _, part := range []struct{ label, value string }{{"Height", p.Height}, {"Weight", p.Weight}, {"Hair", p.Hair}, {"Eyes", p.Eyes}} {
+					if part.value != "" {
+						description = append(description, part.label+": "+part.value)
+					}
+				}
+				p.Returns = nil
+				hits = append(hits, mdtLookupHit{Person: &p, Record: p.ID, Incident: in.Number, Seen: in.Created, Name: display, DOB: p.DOB, Sex: p.Sex, Description: strings.Join(description, " · "), Safety: p.Safety})
+			}
+		} else {
+			for _, v := range in.Vehicles {
+				if v.Removed || plate != "" && !strings.Contains(lookupID(v.Plate), plate) || vin != "" && !strings.Contains(lookupID(v.VIN), vin) || q.State != "" && !strings.EqualFold(v.State, q.State) {
+					continue
+				}
+				hits = append(hits, mdtLookupHit{Cautions: v.Cautions, Ownership: v.Ownership, OwnerName: v.OwnerName, Record: v.ID, Incident: in.Number, Seen: in.Created, Plate: v.Plate, State: v.State, VIN: v.VIN, Year: v.Year, Make: v.Make, Model: v.Model, Color: v.Color, Body: v.Body})
+			}
+		}
+	}
+	for _, r := range st.LASRecords {
+		if r.Archived || r.Restricted || r.Kind != q.Kind || (r.Agency != "" && !strings.EqualFold(r.Agency, own.Agency)) {
+			continue
+		}
+		if q.Kind == "person" {
+			p := cad.LASRecordPerson(r)
+			flags := []*cad.Flag{}
+			for _, f := range st.LASPersonFlags(r.ID, p, now) {
+				flags = append(flags, st.FlagFor(f, cad.DutyOf(a), a.Role))
+			}
+			if lookupMinor(r.DOB, p.ApproxAge, now) || !lookupNameMatches(name, p) || (q.DOB != "" && q.DOB != r.DOB) {
+				continue
+			}
+			refs := []cad.PersonRef{}
+			for _, ref := range st.LASPersonRefs(r.ID) {
+				if in := st.Incidents[ref.Incident]; in != nil && (in.Agency == "" || strings.EqualFold(in.Agency, own.Agency)) {
+					refs = append(refs, ref)
+				}
+			}
+			hits = append(hits, mdtLookupHit{Associates: s.personAssociates(st, r.ID, own.Agency, a, now), Flags: flags, Person: &p, Incidents: refs, Source: lasLookupSource(r), Record: r.ID, Seen: r.Updated, Name: r.Name, DOB: r.DOB, Sex: r.Sex, Description: r.Description, Safety: r.Safety || len(flags) > 0})
+		} else {
+			if plate != "" && !strings.Contains(lookupID(r.Plate), plate) || vin != "" && !strings.Contains(lookupID(r.VIN), vin) || q.State != "" && !strings.EqualFold(q.State, r.State) {
+				continue
+			}
+			hits = append(hits, mdtLookupHit{RegisteredOwner: s.mdtRegisteredOwner(st, r.RegisteredOwnerID, own.Agency, a, now), Cautions: r.Cautions, Ownership: r.Ownership, OwnerName: r.OwnerName, Source: lasLookupSource(r), Record: r.ID, Seen: r.Updated, Plate: r.Plate, State: r.State, VIN: r.VIN, Year: r.Year, Make: r.Make, Model: r.Model, Color: r.Color, Body: r.Body, Description: r.Description, Safety: r.Safety})
+		}
+	}
+	return hits, agency
 }

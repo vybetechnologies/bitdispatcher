@@ -10,6 +10,18 @@ from bridge import Bridge, command, voice, parse_identity
 class TestCentral(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.b=Bridge({'ZELLO_USERNAME':'central','ZELLO_CHANNEL':'Test'})
+    def test_records(self):
+        from bridge import record_request
+        self.assertEqual(record_request('Central run North Dakota plate Alpha Bravo one two',.99)[1]['plate'],'AB12')
+        self.assertEqual(record_request('Central run person Jane Doe DOB 1980-2-3',.99)[1]['dob'],'1980-02-03')
+        self.assertIsNone(record_request('Central confirm',.61))
+        for direct in (False,True):
+            start={'username':'officer'} if direct else {'channel':'Test','from':'officer'}
+            self.b.receive(dict(start,command='on_stream_start',stream_id=5))
+            self.b.receive(dict(command='on_transcription',stream_id=5,text='Central run ND plate Alpha Bravo one two',sender='officer',confidence=.99))
+            row=self.b.queue.get_nowait()
+            self.assertEqual(row[3],direct)
+            self.assertEqual(bool(row[4]),direct)
     def test_codes(self):
         for phrase,expect in [('Central, ten four','10-04'),('Central ten seventy seven','10-77'),
             ('Central, 10-91','10-91'),('Central, ten ninety two','10-92'),
@@ -31,7 +43,7 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.receive({**start,'channel':'Other'});b.receive(tx);self.assertTrue(b.queue.empty())
         b.receive(start);b.receive(tx);b.receive(tx)
         self.assertEqual(b.queue.qsize(),1)
-        self.assertEqual(b.queue.get_nowait()[4:],('officer','10-92','Test Street'))
+        self.assertEqual(b.queue.get_nowait()[-3:],('officer','10-92','Test Street'))
     async def test_private_audio(self):
         b=self.b
         events=[]

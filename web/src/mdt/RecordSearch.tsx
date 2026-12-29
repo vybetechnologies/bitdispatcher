@@ -77,6 +77,17 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
       </>}
       <div className="flex flex-wrap items-end gap-3">
        <label className="label min-w-48 flex-1">Operational purpose<select className="input h-11" value={purpose} onChange={e=>setPurpose(e.target.value)}><option value="assigned-call">Assigned call</option><option value="patrol">Patrol duties</option><option value="follow-up">Incident follow-up</option></select></label>
+       <button type="button" className="btn h-11" disabled={busy} onClick={async()=>{
+        const id=++request.current
+        setBusy(true);setError('');setResult(null);setFbiQuery(null);onFbiCaution?.('')
+        try{
+         const response=await api.post<Results>('/mdt/central-check',{})
+         if(request.current!==id)return
+         setName('');setDob('');setPlate('');setState('');setVin('')
+         setKind(response.kind);setResult(response);onCaution?.(personCautionAnnouncement(response))
+        }catch{if(request.current===id)setError('No recent confirmed Central check for this assignment.')}
+        finally{setBusy(false)}
+       }}>Load Central check</button>
        <button type="submit" className="btn btn-go h-11 px-5"><Search size={17} aria-hidden /> Search LAS records</button>
       </div>
      </fieldset>

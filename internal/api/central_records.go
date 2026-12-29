@@ -1,0 +1,163 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"github.com/biodream-llc/bitdispatcher/internal/auth"
+	"github.com/biodream-llc/bitdispatcher/internal/cad"
+	"net/http"
+	"regexp"
+	"slices"
+	
+	"time"
+)
+
+type radioCheck struct {
+	user, unit, call string
+	expires          time.Time
+	confirmed        bool
+	q                mdtLookupQuery
+}
+
+func activeRadioCall(st *cad.State, unit string) string {
+	u := st.Units[unit]
+	if u == nil || u.Incident == "" {
+		return ""
+	}
+	in := st.Incidents[u.Incident]
+	if in == nil || in.Status == cad.Closed {
+		return ""
+	}
+	for _, as := range in.Units {
+		if as.Unit == unit && as.Cleared.IsZero() {
+			return u.Incident
+		}
+	}
+	return ""
+}
+func checkPrompt(q mdtLookupQuery) string {
+	switch q.Kind {
+	case "person":
+		if _, err := time.Parse("2006-01-02", q.DOB); err == nil && regexp.MustCompile("^[a-zA-Z]{2,30}( [a-zA-Z]{1,30}){1,3}$").MatchString(q.Name) && q.Plate+q.State+q.VIN == "" {
+			return q.Name + ", birth date " + q.DOB
+		}
+	case "vehicle":
+		if q.Name+q.DOB+q.VIN == "" && regexp.MustCompile("^[A-Z]{2}$").MatchString(q.State) && regexp.MustCompile("^[A-Z0-9]{2,10}$").MatchString(q.Plate) {
+			return centralSpell(q.State) + " plate " + centralSpell(q.Plate)
+		}
+	}
+	return ""
+}
+func (d *centralDesk) records(s *Server, sender, unit, code string, q mdtLookupQuery, id string) string {
+	const unavailable = "Central. Check unavailable. Use MDT or contact dispatch."
+	user := d.config.Accounts[sender]
+	if user == "" || d.config.Mode != "live" || s.Auth.MDTUnitFor(user) != unit || d.seen["check-"+id] {
+		return unavailable
+	}
+	d.seen["check-"+id] = true
+	allowed := false
+	for _, u := range s.Auth.List() {
+		if u.Username == user && !u.Demo && !u.Disabled && slices.Contains(u.Duties, auth.DutyField) {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return unavailable
+	}
+	if d.checks == nil {
+		d.checks = map[string]radioCheck{}
+	}
+	c := d.checks[sender]
+	delete(d.checks, sender)
+	if code == "records-cancel" {
+		return "Central. Check cancelled."
+	}
+	var call string
+	s.Eng.Read(func(st *cad.State) { call = activeRadioCall(st, unit) })
+	if call == "" {
+		return unavailable
+	}
+	now := time.Now()
+	if code == "records-start" {
+		prompt := checkPrompt(q)
+		if prompt == "" {
+			return unavailable
+		}
+		q.Purpose = "assigned-call"
+		d.checks[sender] = radioCheck{user, unit, call, now.Add(45 * time.Second), false, q}
+		return "Central. LAS records only. " + prompt + ". Say Central confirm check, or Central cancel."
+	}
+	if code != "records-confirm" || c.confirmed || c.user != user || c.unit != unit || c.call != call || !now.Before(c.expires) {
+		return unavailable
+	}
+	hits, ok := s.radioHits(c, cad.Actor{User: user, Duty: auth.DutyField, Role: auth.Field})
+	if !ok {
+		return unavailable
+	}
+	c.confirmed = true
+	c.expires = now.Add(2 * time.Minute)
+	d.checks[sender] = c
+	return radioSummary(hits)
+}
+func radioSummary(hits []mdtLookupHit) string {
+	if len(hits) == 0 {
+		return "Central. No exact LAS match. This is not a clearance."
+	}
+	msg := "Central. Possible LAS match. "
+	if len(hits) > 1 {
+		msg = "Central. Multiple possible LAS matches. "
+	}
+	for _, h := range hits {
+		if h.Safety || len(h.Cautions) > 0 || h.Person != nil && (len(h.Person.Cautions) > 0 || len(h.Person.Warrants) > 0) {
+			msg += "Caution or record notice on file. "
+			break
+		}
+	}
+	return msg + "Verify identity and details in MDT before relying on this result."
+}
+func (s *Server) radioHits(c radioCheck, a cad.Actor) ([]mdtLookupHit, bool) {
+	hits := []mdtLookupHit{}
+	ok := false
+	now := s.Eng.Now()
+	s.Eng.Read(func(st *cad.State) {
+		if c.call == "" || activeRadioCall(st, c.unit) != c.call {
+			return
+		}
+		ok = true
+		all, _ := s.localLookup(st, c.unit, a, c.q, now)
+		for _, h := range all {
+			if c.q.Kind == "vehicle" && lookupID(h.Plate) == c.q.Plate || c.q.Kind == "person" && lookupName(h.Name) == lookupName(c.q.Name) && h.DOB == c.q.DOB {
+				hits = append(hits, h)
+			}
+		}
+	})
+	if ok {
+		raw, _ := json.Marshal(c.q)
+		s.Eng.Record(a, cad.EvSearched, map[string]any{"kind": "central-local-" + c.q.Kind, "incident": c.call, "unit": c.unit, "purpose": "assigned-call", "queryHash": fmt.Sprintf("%x", sha256.Sum256(raw)), "results": len(hits)})
+	}
+	return hits, ok
+}
+func (d *centralDesk) recordRoute(s *Server) {
+	s.handle("POST /api/mdt/central-check", auth.Viewer, func(w http.ResponseWriter, r *http.Request, se *auth.Session, a cad.Actor) {
+		unit, ok := s.mdtUnit(w, r, se)
+		if !ok {
+			return
+		}
+		d.Lock()
+		defer d.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		for sender, c := range d.checks {
+			if d.config.Mode != "live" || !c.confirmed || c.user != se.Username || d.config.Accounts[sender] != c.user || c.unit != unit || !time.Now().Before(c.expires) {
+				continue
+			}
+			hits, ok := s.radioHits(c, a)
+			if !ok {
+				break
+			}
+			writeJSON(w, 200, map[string]any{"kind": c.q.Kind, "items": hits, "more": false, "source": "Central · exact LAS matches", "searchedAt": s.Eng.Now().UTC()})
+			return
+		}
+		fail(w, 404, "No recent Central check")
+	})
+}
