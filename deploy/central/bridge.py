@@ -89,12 +89,20 @@ def command(transcript, confidence):
 def voice(text):
     """Render mono 16 kHz, 20 ms Opus frames locally."""
     import audioop
-    wav = subprocess.run(['espeak-ng','-v','en-us+f3','-s','155','--stdout','--stdin'],
-                         input=text.encode(),capture_output=True,check=True,timeout=8).stdout
-    with wave.open(io.BytesIO(wav)) as f:
-        if f.getsampwidth()!=2 or f.getnchannels()!=1:
-            raise ValueError('unexpected audio format')
-        pcm,_ = audioop.ratecv(f.readframes(f.getnframes()),2,1,f.getframerate(),16000,None)
+    try:
+        raw=subprocess.run(['/opt/las-voice/piper/piper','-m','/opt/las-voice/en_US-ljspeech-medium.onnx',
+                            '--output_raw','--length_scale','0.97'],
+                           input=(' '.join(text.split())+'\n').encode(),capture_output=True,check=True,timeout=10).stdout
+        if len(raw)<1000 or len(raw)%2:raise ValueError('Invalid speech output')
+        pcm,_=audioop.ratecv(raw,2,1,22050,16000,None)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        logging.warning('Neural voice unavailable, using backup speech')
+        wav = subprocess.run(['espeak-ng','-v','en-us+f3','-s','155','--stdout','--stdin'],
+                             input=text.encode(),capture_output=True,check=True,timeout=8).stdout
+        with wave.open(io.BytesIO(wav)) as f:
+            if f.getsampwidth()!=2 or f.getnchannels()!=1:
+                raise ValueError('unexpected audio format')
+            pcm,_ = audioop.ratecv(f.readframes(f.getnframes()),2,1,f.getframerate(),16000,None)
     lib=ct.CDLL('libopus.so.0')
     lib.opus_encoder_create.restype=ct.c_void_p
     lib.opus_encoder_create.argtypes=[ct.c_int]*3+[ct.POINTER(ct.c_int)]
@@ -184,6 +192,11 @@ class Bridge:
                 self.streams[sid]=(m['username'],time.time(),True)
             if sid in self.streams and self.mode=='shadow':
                 logging.warning('Simulation: inbound audio stream')
+        if cmd=='on_stream_stop' and sid in self.streams and self.mode=='shadow':
+            sender,ts,direct=self.streams[sid]
+            if direct and sender in ('admin','dylan.sebesta'):
+                asyncio.get_running_loop().call_later(3,self.receipt,sid,ts)
+            return
         if cmd!='on_transcription' or sid not in self.streams: return
         if self.mode=='shadow':logging.warning('Simulation: transcription received')
         sender,ts,direct=self.streams[sid]
@@ -195,6 +208,7 @@ class Bridge:
         if m.get('truncated') or time.time()-ts>40:return
         # A fixed radio test is addressed only to the original Zello stream
         # account. Never forward a mismatched transcript to CAD.
+        check=False
         if self.mode=='shadow' and sender in ('admin','dylan.sebesta'):
             phrase=' '.join(re.sub('[^a-z0-9 ]',' ',m.get('text','').lower()).split())
             check=bool(re.fullmatch(r'(?:central )?(?:radio check|radio cheque|radio test)(?: central| over)?',phrase)) or phrase in ('central radio check','central ten two','central ten to','central ten too','central 10 02','central 10 2','central 102','central 1002')
@@ -208,6 +222,7 @@ class Bridge:
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'10-02',''))
                 return
         if m.get('sender')!=sender:return
+        if direct and self.mode=='shadow' and sender in ('admin','dylan.sebesta') and not check:return
         self.streams.pop(sid)
         text=m.get('text','').strip()
         match=re.fullmatch(r'(.+?)\s+at\s+(.+)',text,re.I)
@@ -229,6 +244,13 @@ class Bridge:
         if direct and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
         level=0 if code in ('10-31','10-57') else 1
         self.queue.put_nowait((level,ts,uuid.uuid4().hex,direct,query,claimed,sender,code,place))
+    def receipt(self,sid,ts):
+        stream=self.streams.get(sid)
+        if not stream or stream[1]!=ts or not stream[2] or self.mode!='shadow':return
+        sender=self.streams.pop(sid)[0]
+        if time.time()-ts>40 or self.queue.full():return
+        logging.warning('Simulation: direct voice without verified transcript')
+        self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'audio-only',''))
     async def rx(self):
         async for packet in self.ws:
             if isinstance(packet,str):

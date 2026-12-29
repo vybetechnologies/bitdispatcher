@@ -64,6 +64,21 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.receive(tx)
         item=b.queue.get_nowait()
         self.assertEqual((item[3],item[-3]),('check-only','admin'))
+    async def test_missing_transcript(self):
+        b=self.b
+        for mode,user in [('live','admin'),('shadow','unknown'),('shadow','admin')]:
+            b.mode=mode
+            b.receive(dict(command='on_stream_start',username=user,stream_id=2))
+            with patch.object(asyncio.get_running_loop(),'call_later') as timer:
+                b.receive(dict(command='on_stream_stop',stream_id=2))
+                if mode=='live' or user=='unknown':
+                    timer.assert_not_called()
+                    continue
+                _,callback,sid,ts=timer.call_args.args
+                callback(sid,ts)
+                callback(sid,ts)
+                self.assertEqual(b.queue.get_nowait()[-3:],('admin','audio-only',''))
+                self.assertTrue(b.queue.empty())
     async def test_simulation(self):
         import time
         from unittest.mock import AsyncMock

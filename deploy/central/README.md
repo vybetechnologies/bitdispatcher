@@ -34,3 +34,5 @@ Use Load Central check in MDT records within two minutes. The same assignment mu
 Results use the local MDT filters and exact matches only. No external or warrant database query is made.
 A records notice can include an informational tag. Verify details in MDT. No match does not establish clearance.
 Shadow mode suppresses searches and operational replies. A mapped radio check (10-02) receives a private simulation acknowledgement. Test channel reception with “Central ten two” before live use.
+
+Local speech uses Piper 2023.11.14-2 at /opt/las-voice/piper/piper and the rhasspy/piper-voices en_US-ljspeech-medium.onnx model with matching .onnx.json in /opt/las-voice. Keep eSpeak NG installed for backup. During simulation, a direct stream from admin or dylan.sebesta can receive a fixed audio receipt without transcription. This never authorizes CAD commands.
