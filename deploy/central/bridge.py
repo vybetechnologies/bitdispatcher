@@ -197,8 +197,12 @@ class Bridge:
         # account. Never forward a mismatched transcript to CAD.
         if self.mode=='shadow' and sender in ('admin','dylan.sebesta'):
             phrase=' '.join(re.sub('[^a-z0-9 ]',' ',m.get('text','').lower()).split())
-            check=phrase in ('central radio check','central ten two','central ten to','central ten too','central 10 02','central 10 2','central 102','central 1002')
+            check=bool(re.fullmatch(r'(?:central )?(?:radio check|radio cheque|radio test)(?: central| over)?',phrase)) or phrase in ('central radio check','central ten two','central ten to','central ten too','central 10 02','central 10 2','central 102','central 1002')
             logging.warning('Simulation: fixed check phrase=%s',check)
+            if direct and not check and sender!=m.get('sender'):
+                self.streams.pop(sid)
+                self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'audio-only',''))
+                return
             if check and .65<=float(m.get('confidence',0))<=1 and (sender!=m.get('sender') or float(m['confidence'])<.88):
                 self.streams.pop(sid)
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'10-02',''))
@@ -237,7 +241,7 @@ class Bridge:
             try:
                 if direct=='check-only':
                     if self.mode=='shadow' and (await asyncio.to_thread(self.cad,'poll',{}))['mode']=='shadow':
-                        await self.speak(sender,'Central. Ten four. Simulation only.',True)
+                        await self.speak(sender,'Central. Simulation only. Audio received. Command not verified.' if code=='audio-only' else 'Central. Ten four. Simulation only.',True)
                         logging.warning('Simulation: private test sent to stream origin')
                     continue
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
