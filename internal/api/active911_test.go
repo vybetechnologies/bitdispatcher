@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/biodream-llc/bitdispatcher/internal/auth"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 	"github.com/biodream-llc/bitdispatcher/internal/ng911"
 	"github.com/biodream-llc/bitdispatcher/internal/paging"
@@ -33,5 +34,41 @@ func TestLASActive911(t *testing.T) {
 		if activePage(st, cad.Notice{Type: kind}, now).Subject != "" {
 			t.Fatal(kind)
 		}
+	}
+}
+
+func TestActive911Routes(t *testing.T) {
+	r := readActiveRoutes("one=AB two=CD three=EF", "ZZ")
+	users := []auth.Public{{Username: "one", MDTUnit: "U1"}, {Username: "two", MDTUnit: "U2"}, {Username: "three"}}
+	st := &cad.State{Incidents: map[string]*cad.Incident{"D": {Units: []cad.Assignment{{Unit: "U1"}, {Unit: "U2"}}}}}
+	st.Civil.Jobs = map[string]*cad.CivilJob{"J": {Assigned: "three", Status: "Assigned"}}
+	n := cad.Notice{Type: cad.EvIncDispatch, Inc: "D", DispatchUnits: "U2"}
+	if got := r.targets(n, users, st); len(got) != 1 || got["CD"] != "U2" {
+		t.Fatal(got)
+	}
+	n.DispatchUnits = "U1, U2"
+	if len(r.targets(n, users, st)) != 2 {
+		t.Fatal("multiple units")
+	}
+	users[1].Disabled = true
+	st.Incidents["D"].Units[0].Cleared = time.Now()
+	if len(r.targets(n, users, st)) != 0 {
+		t.Fatal("inactive unit")
+	}
+	n = cad.Notice{Type: cad.EvCivil, CivilAssignment: "J", CivilUser: "three"}
+	got := r.targets(n, users, st)
+	if _, ok := got["EF"]; !ok || len(got) != 1 {
+		t.Fatal(got)
+	}
+	st.Civil.Jobs["J"].Assigned = "one"
+	if len(r.targets(n, users, st)) != 0 {
+		t.Fatal("stale assignment")
+	}
+	got = r.targets(cad.Notice{Type: cad.EvEmergency}, users, st)
+	if _, ok := got["ZZ"]; !ok || len(got) != 1 {
+		t.Fatal(got)
+	}
+	if len(readActiveRoutes("one=ZZ", "ZZ").people) != 0 {
+		t.Fatal("shared group")
 	}
 }
