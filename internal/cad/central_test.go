@@ -53,6 +53,18 @@ func TestCentral(t *testing.T) {
 	say("i", "10-97")
 	say("j", "10-98")
 	say("k", "10-99")
+	say("site", "10-91")
+	call := u.Incident
+	rev := e.st.Incidents[call].Updated
+	if err = e.CentralUpdate("stale", id, call, "close", "", rev.Add(-1)); err == nil {
+		t.Fatal("stale update accepted")
+	}
+	if err = e.CentralUpdate("done", id, call, "close", "", rev); err != nil {
+		t.Fatal(err)
+	}
+	if e.st.Incidents[call].Status != Closed || u.Status != Available {
+		t.Fatal("routine close")
+	}
 	say("l", "10-31")
 	if len(e.st.Emergencies) != 1 {
 		t.Fatal("no alarm")

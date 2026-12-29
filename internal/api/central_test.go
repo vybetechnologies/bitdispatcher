@@ -86,6 +86,21 @@ func TestCentralCheck(t *testing.T) {
 		t.Fatal("unassigned")
 	}
 	must(s.Eng.Dispatch(cad.SystemActor, n, []string{"SEC1"}, nil))
+	if msg := d.dispatchRequest(s, "radio", "SEC1", "status", "desk-status", ""); !strings.Contains(msg, "CAD status") {
+		t.Fatal(msg)
+	}
+	if msg := d.dispatchRequest(s, "radio", "SEC1", "assign", "desk-assignment", ""); !strings.Contains(msg, "Priority") {
+		t.Fatal(msg)
+	}
+	if msg := d.dispatchRequest(s, "radio", "SEC1", "note", "desk-note", "gate secure"); !strings.Contains(msg, "confirm update") {
+		t.Fatal(msg)
+	}
+	if msg := d.dispatchRequest(s, "radio", "SEC1", "yes", "desk-confirm", ""); !strings.Contains(msg, "Note saved") {
+		t.Fatal(msg)
+	}
+	if msg := d.dispatchRequest(s, "radio", "SEC1", "again", "desk-confirm", ""); !strings.Contains(msg, "No change") {
+		t.Fatal(msg)
+	}
 	if msg := run("start", "2"); !strings.Contains(msg, "Zulu") {
 		t.Fatal(msg)
 	}

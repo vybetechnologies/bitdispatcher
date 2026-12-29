@@ -20,7 +20,7 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-MemoryMax=448M
+MemoryMax=640M
 
 [Install]
 WantedBy=multi-user.target

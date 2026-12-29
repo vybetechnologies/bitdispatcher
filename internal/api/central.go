@@ -36,6 +36,7 @@ type centralConfig struct {
 }
 type centralDesk struct {
 	sync.Mutex
+	updates     map[string]dispatchUpdate
 	checks      map[string]radioCheck
 	config      centralConfig
 	codes       map[string]string
@@ -136,6 +137,7 @@ func (s *Server) centralRoutes() {
 			d.lastRadio = time.Time{}
 		}
 		d.checks = nil
+		d.updates = nil
 		d.config = c
 		slog.Info("Central settings updated", "by", a.User, "mode", c.Mode)
 		writeJSON(w, 200, c)
@@ -211,6 +213,14 @@ func (s *Server) centralRoutes() {
 		}
 		if x.Claimed != "" && x.Claimed != unit && x.Code != "10-31" && x.Code != "10-57" {
 			writeJSON(w, 200, map[string]any{"reply": "Central. Unit mismatch. Check your radio assignment.", "live": d.config.Mode == "live"})
+			return
+		}
+		if strings.HasPrefix(x.Code, "desk-") {
+			msg := "Central. Use a private message."
+			if x.Direct {
+				msg = d.dispatchRequest(s, x.Sender, unit, x.ID, x.Code, x.Place)
+			}
+			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live", "briefing": x.Direct && (x.Code == "desk-status" || x.Code == "desk-assignment")})
 			return
 		}
 		if strings.HasPrefix(x.Code, "records-") {

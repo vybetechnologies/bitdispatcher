@@ -48,6 +48,18 @@ def parse_identity(transcript):
         digits=''.join(str(DIGITS.index(v)) for v in parts)
     return 'central '+m[5], '12-'+chr(65+ALPHABET.index(m[2]))+'-'+digits
 
+def dispatch_request(words,confidence):
+    if not .90<=confidence<=1:return None
+    phrase=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+    actions={'central my status':'desk-status','central unit status':'desk-status',
+             'central my assignment':'desk-assignment','central read back my assignment':'desk-assignment',
+             'central close routine call':'desk-close','central confirm update':'desk-confirm',
+             'central cancel update':'desk-cancel'}
+    if phrase in actions:return actions[phrase],''
+    note=re.fullmatch(r'central[,.]? +add note[,:]? +(.{1,180})',words,re.I)
+    if note:return 'desk-note',note[1]
+    return None
+
 def record_request(words,confidence):
     if not .92<=confidence<=1:return None
     text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
@@ -130,6 +142,8 @@ class Bridge:
         self.channel=env['ZELLO_CHANNEL']
         self.seq=0
         self.pending={}
+        self.audio={}
+        self.local_tasks=set()
         self.streams={}
         self.sent={}
         self.online=asyncio.Event()
@@ -184,6 +198,7 @@ class Bridge:
             else: self.online.clear()
         if cmd=='on_stream_start' and sid is not None:
             self.streams.pop(sid,None)
+            self.audio.pop(sid,None)
             if (m.get('channel')==self.channel and m.get('from') and m['from']!=self.name
                 and not m.get('message_id') and m.get('for') in (None,'',self.name)):
                 self.streams[sid]=(m['from'],time.time(),False)
@@ -192,9 +207,17 @@ class Bridge:
                 self.streams[sid]=(m['username'],time.time(),True)
             if sid in self.streams and self.mode=='shadow':
                 logging.warning('Simulation: inbound audio stream')
+                if (m.get('codec')=='opus' and self.streams[sid][0] in ('admin','dylan.sebesta')
+                        and len(self.audio)<4):
+                    self.audio[sid]=[]
         if cmd=='on_stream_stop' and sid in self.streams and self.mode=='shadow':
             sender,ts,direct=self.streams[sid]
-            if direct and sender in ('admin','dylan.sebesta'):
+            frames=self.audio.pop(sid,None)
+            if frames and len(self.local_tasks)<2:
+                task=asyncio.create_task(self.listen(sid,ts,frames))
+                self.local_tasks.add(task)
+                task.add_done_callback(self.local_tasks.discard)
+            elif direct and sender in ('admin','dylan.sebesta'):
                 asyncio.get_running_loop().call_later(3,self.receipt,sid,ts)
             return
         if cmd!='on_transcription' or sid not in self.streams: return
@@ -213,11 +236,8 @@ class Bridge:
             phrase=' '.join(re.sub('[^a-z0-9 ]',' ',m.get('text','').lower()).split())
             check=bool(re.fullmatch(r'(?:central )?(?:radio check|radio cheque|radio test)(?: central| over)?',phrase)) or phrase in ('central radio check','central ten two','central ten to','central ten too','central 10 02','central 10 2','central 102','central 1002')
             logging.warning('Simulation: fixed check phrase=%s',check)
-            if direct and not check and sender!=m.get('sender'):
-                self.streams.pop(sid)
-                self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'audio-only',''))
-                return
-            if check and .65<=float(m.get('confidence',0))<=1 and (sender!=m.get('sender') or float(m['confidence'])<.88):
+            if sender!=m.get('sender') and not check:return
+            if check and .55<=float(m.get('confidence',0))<=1 and (sender!=m.get('sender') or float(m['confidence'])<.88):
                 self.streams.pop(sid)
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'10-02',''))
                 return
@@ -241,9 +261,53 @@ class Bridge:
             if req:
                 code,query=req
                 if not direct:query={}
-        if direct and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
+        if direct and code not in ('10-31','10-57'):
+            action=dispatch_request(text,float(m.get('confidence',0)))
+            if action:code,place=action
+        if direct and not code.startswith('desk-') and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
         level=0 if code in ('10-31','10-57') else 1
         self.queue.put_nowait((level,ts,uuid.uuid4().hex,direct,query,claimed,sender,code,place))
+    def audio_packet(self,packet):
+        if not 9<len(packet)<=4010 or packet[0]!=1:return
+        sid,seq=struct.unpack_from('!II',packet,1)
+        if sid not in self.audio:return
+        frames=self.audio[sid]
+        if len(frames)>=800 or (frames and seq!=frames[-1][0]+1):
+            self.audio.pop(sid,None)
+            return
+        frames.append((seq,packet[9:]))
+
+    async def listen(self,sid,ts,frames):
+        # Local recognition is a simulation preview only. It cannot issue commands.
+        try:
+            from listen import recognize
+            words,confidence=await asyncio.to_thread(recognize,[frame for _,frame in frames])
+        except Exception as exc:
+            logging.warning('Local recognition unavailable (%s)',type(exc).__name__)
+            words,confidence='',0
+        stream=self.streams.get(sid)
+        if self.mode!='shadow' or not stream or stream[1]!=ts or time.time()-ts>40:return
+        sender,_,direct=stream
+        phrase,claimed=parse_identity(words)
+        code=command(phrase,confidence)
+        action=dispatch_request(phrase,confidence) if direct else None
+        if action and not claimed and action[0] in ('desk-status','desk-assignment') and not self.queue.full():
+            self.streams.pop(sid,None)
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,True,{},'',sender,action[0],''))
+            return
+        if phrase=='radio check' and confidence>=.55:code='10-02'
+        if code=='unclear' and confidence>=.6:
+            if phrase=='central ten for':code='10-04'
+            elif phrase=='central on scene':code='10-97'
+        if code=='unclear' and confidence>=.55 and command(phrase,1)=='10-02':code='10-02'
+        if claimed or code in (None,'unclear') or self.queue.full():
+            logging.warning('Simulation: local command unverified')
+            if direct:self.receipt(sid,ts)
+            return
+        logging.warning('Simulation: local command recognized')
+        self.streams.pop(sid,None)
+        self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,code,''))
+
     def receipt(self,sid,ts):
         stream=self.streams.get(sid)
         if not stream or stream[1]!=ts or not stream[2] or self.mode!='shadow':return
@@ -255,6 +319,7 @@ class Bridge:
         async for packet in self.ws:
             if isinstance(packet,str):
                 self.receive(json.loads(packet))
+            elif self.mode=='shadow':self.audio_packet(packet)
         raise ConnectionError('Zello disconnected')
     async def radio(self):
         while True:
@@ -263,15 +328,27 @@ class Bridge:
             try:
                 if direct=='check-only':
                     if self.mode=='shadow' and (await asyncio.to_thread(self.cad,'poll',{}))['mode']=='shadow':
-                        await self.speak(sender,'Central. Simulation only. Audio received. Command not verified.' if code=='audio-only' else 'Central. Ten four. Simulation only.',True)
+                        reply='Central. Simulation only. Audio received. Command not verified.'
+                        if code=='10-02':reply='Central. Ten four. Simulation only.'
+                        elif code.startswith('10-') and code in SPOKEN.values():
+                            reply='Central. Simulation only. Heard ten '+ ' '.join(DIGITS[int(x)] for x in code[3:])+'. No action taken.'
+                        await self.speak(sender,reply,True)
                         logging.warning('Simulation: private test sent to stream origin')
                     continue
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
+                if direct is True and code.startswith('desk-'):
+                    if res.get('briefing') is True or self.mode=='live' and res.get('live') is True:
+                        await self.speak(sender,text,True)
+                    continue
                 if (self.mode=='shadow' and res.get('live') is False and code=='10-02'
                         and text=='Simulation only. Receiving Well'):
                     await self.speak(sender,'Central. Ten four. Simulation only.',True)
                     logging.warning('Simulation: private radio check transmitted')
+                    continue
+                if (self.mode=='shadow' and res.get('live') is False and
+                        text.startswith('Simulation only. ') and code in SPOKEN.values()):
+                    await self.speak(sender,'Central. Simulation only. '+text.removeprefix('Simulation only. ')+'. No action taken.',True)
                     continue
                 if code=='10-09' and sender in self.last and time.monotonic()-self.last[sender][0]<60:
                     text=self.last[sender][1]
@@ -286,6 +363,7 @@ class Bridge:
             await self.online.wait()
             now=time.monotonic()
             self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<50}
+            self.audio={k:v for k,v in self.audio.items() if k in self.streams and self.mode=="shadow"}
             self.sent={k:v for k,v in self.sent.items() if now-v<240}
             try:
                 result=await asyncio.to_thread(self.cad,'poll',{})

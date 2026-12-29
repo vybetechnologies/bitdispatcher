@@ -147,7 +147,7 @@ func (e *Engine) CentralRadio(key, unit, code, place string) (string, error) {
 		if code == "10-98" && in.Type == "SITE" {
 			return "Walkthrough complete. Detail remains open.", note("10-98 walkthrough complete")
 		}
-		if in.CreatedBy != "Central" || !((code == "10-08" && in.Type == "SITE") || (code == "10-98" && in.Type == "PATROL")) || len(in.Units) != 1 || in.Units[0].Unit != unit || in.Priority < 4 {
+		if !centralRoutine(in) || in.CreatedBy != "Central" || !((code == "10-08" && in.Type == "SITE") || (code == "10-98" && in.Type == "PATROL")) || len(in.Units) != 1 || in.Units[0].Unit != unit || in.Priority < 4 {
 			break
 		}
 		return "Complete. In service.", e.closeIncidentLocked(a, n, "Handled", unit+" "+code)

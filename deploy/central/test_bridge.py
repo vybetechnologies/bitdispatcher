@@ -22,6 +22,12 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
             row=self.b.queue.get_nowait()
             self.assertEqual(row[3],direct)
             self.assertEqual(bool(row[4]),direct)
+    def test_dispatch(self):
+        from bridge import dispatch_request
+        self.assertEqual(dispatch_request('Central, my status.',.98),('desk-status',''))
+        self.assertEqual(dispatch_request('Central add note gate secure',.97),('desk-note','gate secure'))
+        self.assertIsNone(dispatch_request('Central confirm update',.70))
+        self.assertIsNone(dispatch_request('Central close routine call now',.99))
     def test_codes(self):
         for phrase,expect in [('Central, ten four','10-04'),('Central ten seventy seven','10-77'),
             ('Central, 10-91','10-91'),('Central, ten ninety two','10-92'),
@@ -85,18 +91,39 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b=self.b
         b.mode='shadow'
         b.speak=AsyncMock()
-        b.cad=lambda path,data:dict(live=False,reply='Simulation only. Receiving Well' if data['Claimed']!='wrong' else 'Unit mismatch')
+        b.cad=lambda path,data:dict(live=False,reply='Unit mismatch' if data['Claimed']=='wrong' else 'Simulation only. Arrived at Scene' if data['Code']=='10-97' else 'Simulation only. Receiving Well')
         for i,(phrase,claim) in enumerate([('Central on scene',''),('Central ten two','wrong'),('Central 10:02','')]):
             b.queue.put_nowait((1,time.time(),str(i),False,{},claim,'officer',command(phrase,.99),''))
         task=asyncio.create_task(b.radio())
         try:
             async with asyncio.timeout(2):
-                while not b.speak.await_count:await asyncio.sleep(.01)
-            b.speak.assert_awaited_once_with('officer','Central. Ten four. Simulation only.',True)
+                while b.speak.await_count<2:await asyncio.sleep(.01)
+            self.assertEqual(b.speak.await_count,2)
+            b.speak.assert_any_await('officer','Central. Simulation only. Arrived at Scene. No action taken.',True)
+            b.speak.assert_any_await('officer','Central. Ten four. Simulation only.',True)
             self.assertTrue(b.queue.empty())
         finally:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
+    async def test_local_stream(self):
+        b=self.b
+        b.mode='shadow'
+        start=dict(command='on_stream_start',channel='Test',stream_id=7,codec='opus',**{'from':'admin'})
+        b.receive(start)
+        b.audio_packet(struct.pack('!BII',1,7,1)+b'frame')
+        with patch('listen.recognize',return_value=('central on scene',.99)):
+            b.receive(dict(command='on_stream_stop',stream_id=7))
+            await asyncio.gather(*b.local_tasks)
+        row=b.queue.get_nowait()
+        self.assertEqual((row[3],row[-3:]),('check-only',('admin','10-97','')))
+        b.receive(dict(start,stream_id=8))
+        b.audio_packet(struct.pack('!BII',1,8,1)+b'frame')
+        b.audio_packet(struct.pack('!BII',1,8,3)+b'frame')
+        self.assertNotIn(8,b.audio)
+        b.mode='live'
+        b.receive(dict(start,stream_id=9))
+        self.assertNotIn(9,b.audio)
+
     async def test_private_audio(self):
         b=self.b
         events=[]
@@ -116,6 +143,9 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[2]['command'],'stop_stream')
     @unittest.skipUnless(os.getenv('CENTRAL_AUDIO_TEST'),'Requires Linux speech runtime')
     def test_audio(self):
+        from listen import recognize
+        phrase,score=recognize(voice('Central, radio check.'))
+        self.assertEqual(command(phrase,score),'10-02')
         frames=voice('One two Alpha one nine zero one, Central. Ten four.')
         self.assertGreater(len(frames),60)
         self.assertTrue(all(0<len(f)<1500 for f in frames))

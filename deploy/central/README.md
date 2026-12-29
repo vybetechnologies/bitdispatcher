@@ -36,3 +36,18 @@ A records notice can include an informational tag. Verify details in MDT. No mat
 Shadow mode suppresses searches and operational replies. A mapped radio check (10-02) receives a private simulation acknowledgement. Test channel reception with “Central ten two” before live use.
 
 Local speech uses Piper 2023.11.14-2 at /opt/las-voice/piper/piper and the rhasspy/piper-voices en_US-ljspeech-medium.onnx model with matching .onnx.json in /opt/las-voice. Keep eSpeak NG installed for backup. During simulation, a direct stream from admin or dylan.sebesta can receive a fixed audio receipt without transcription. This never authorizes CAD commands.
+
+Local preview uses the Linux x86_64 vosk 0.3.45 wheel's vosk/libvosk.so and
+vosk-model-small-en-us-0.15 unpacked under /opt/las-voice. Include listen.py when installing.
+Only simulation decodes audio from admin and dylan.sebesta in memory. The preview
+reads back the recognized code privately and never submits it as an operational command.
+A missing, partial or inconsistent provider transcript cannot authorize an operational change.
+Radio check and audio receipts do not constitute a successful live command test.
+
+## Dispatcher requests
+Private “Central my status” and “Central my assignment” can read the mapped officer's current CAD data even in simulation.
+No other unit can be selected by voice. Live-only updates use “Central add note …” or “Central close routine call”,
+then “Central confirm update” within 45 seconds. “Central cancel update” drops the pending action.
+A change to the call revision or assignment invalidates the request. Routine closure is limited to single-unit
+on-scene SITE or PATROL calls of priority 4 or lower urgency without modifiers, reports, people, vehicles or priority notes.
+Automatic phone dispatch requires an eligible unit and an exact verified site. Other intake routes to staff.
