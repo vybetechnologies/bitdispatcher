@@ -39,10 +39,10 @@ Local speech uses Piper 2023.11.14-2 at /opt/las-voice/piper/piper and the rhass
 
 Local preview uses the Linux x86_64 vosk 0.3.45 wheel's vosk/libvosk.so and
 vosk-model-small-en-us-0.15 unpacked under /opt/las-voice. Include listen.py when installing.
-Only simulation decodes audio from admin and dylan.sebesta in memory. The preview
+Both modes decode short radio streams from admin and dylan.sebesta in memory. A high-confidence local channel radio check goes through CAD for mapping verification. The preview
 reads back the recognized code privately and never submits it as an operational command.
 A missing, partial or inconsistent provider transcript cannot authorize an operational change.
-Radio check and audio receipts do not constitute a successful live command test.
+A radio check verifies the connection only. Local recognition alone supports status, assignment, radio checks and time. Operational changes and records require verified provider speech. If sender validation fails use MDT or contact a staffed dispatcher. Any address can be logged in live mode. Unlisted locations require manual assignment.
 
 ## Dispatcher requests
 Private “Central my status” and “Central my assignment” can read the mapped officer's current CAD data even in simulation.
