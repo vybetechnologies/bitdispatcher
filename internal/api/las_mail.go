@@ -27,6 +27,9 @@ func (m *lasMailer) send(ctx context.Context, to, subject, body string) error {
 	return m.sendFile(ctx, to, subject, body, "", "")
 }
 func (m *lasMailer) sendFile(ctx context.Context, to, subject, body, file, content string) error {
+	return m.sendOnce(ctx, to, subject, body, file, content, "")
+}
+func (m *lasMailer) sendOnce(ctx context.Context, to, subject, body, file, content, key string) error {
 	data := map[string]any{"from": m.from, "to": []string{to}, "subject": subject, "text": body}
 	if file != "" {
 		data["attachments"] = []map[string]string{{"filename": file, "content": content}}
@@ -38,6 +41,9 @@ func (m *lasMailer) sendFile(ctx context.Context, to, subject, body, file, conte
 	}
 	req.Header.Set("Authorization", "Bearer "+m.key)
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	req.Header.Set("User-Agent", "LAS-CAD/1.0")
 	resp, err := m.client.Do(req)
 	if err != nil {

@@ -57,6 +57,7 @@ type Integrations struct {
 
 // Server is the API.
 type Server struct {
+	intake         intakeStore
 	mailer         *lasMailer
 	citationRates  map[string]citationRate
 	citationMu     sync.Mutex
@@ -437,6 +438,7 @@ func (s *Server) routes() {
 	if s.LAS {
 		s.emailRoutes()
 		s.lasRoutes()
+		s.processIntakeRoutes()
 	}
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"name": "bitdispatcher", "version": s.Version})

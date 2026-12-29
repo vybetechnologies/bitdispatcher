@@ -106,6 +106,10 @@ func (s *Server) civilProof(w http.ResponseWriter, r *http.Request, se *auth.Ses
 }
 
 func civilPDF(j cad.CivilJob) ([]byte, bool, error) {
+	return renderCivilPDF(j, false)
+}
+func clientCivilPDF(j cad.CivilJob) ([]byte, bool, error) { return renderCivilPDF(j, true) }
+func renderCivilPDF(j cad.CivilJob, client bool) ([]byte, bool, error) {
 	pdf := fpdf.New("P", "mm", "Letter", "")
 	pdf.AddPage()
 	tr := pdf.UnicodeTranslatorFromDescriptor("")
@@ -117,9 +121,13 @@ func civilPDF(j cad.CivilJob) ([]byte, bool, error) {
 		}
 	}
 	pdf.SetFont("Helvetica", "B", 15)
-	line("Lakes Area Security | Affidavit of service")
+	if client && j.Status == "Returned" {
+		line("Lakes Area Security | Non-service report")
+	} else {
+		line("Lakes Area Security | Affidavit of service")
+	}
 	pdf.SetFont("Helvetica", "", 11)
-	if sig == nil {
+	if sig == nil && !client {
 		line("UNSIGNED DRAFT")
 	}
 	line(j.ID + " | " + j.Caption + " | " + j.Court + " | " + j.Number)
@@ -132,6 +140,9 @@ func civilPDF(j cad.CivilJob) ([]byte, bool, error) {
 		line(x.Result + " | " + x.By + " | Recorded " + x.At.UTC().Format(time.RFC3339))
 		if !x.Captured.IsZero() {
 			line("Device time: " + x.Captured.UTC().Format(time.RFC3339))
+		}
+		if client {
+			continue
 		}
 		if x.GPS != nil {
 			line(fmt.Sprintf("Reported GPS: %.6f, %.6f (+/- %.0f m) at %s", x.GPS.Lat, x.GPS.Lon, x.GPS.Accuracy, x.GPS.At.UTC().Format(time.RFC3339)))

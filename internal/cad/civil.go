@@ -3,6 +3,7 @@ package cad
 import (
 	"fmt"
 	"github.com/biodream-llc/bitdispatcher/internal/ledger"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ type CivilBoard struct {
 	Seen  map[string]bool `json:"-"`
 }
 type CivilJob struct {
+	IntakeID, Client                                                                                                                                 string
+	Documents                                                                                                                                        []string
 	ID, Assigned, Caption, Number, Court, Document, Deadline, Priority, Subject, DOB, Home, Work, Other, Vehicle, Instructions, Safety, Tasks, Photo string
 	Lat, Lon, Fee, Commission                                                                                                                        float64
 	Status                                                                                                                                           string
@@ -92,15 +95,20 @@ func (e *Engine) Civil(a Actor, x CivilAction, manager bool) error {
 	switch x.Kind {
 	case "Assign":
 		d := x.Details
-		if !manager || d == nil || d.Assigned != x.User || strings.TrimSpace(d.Subject) == "" || strings.TrimSpace(d.Home) == "" || strings.TrimSpace(d.Caption) == "" || d.Document == "" || !validDate(d.Deadline) || d.Fee < 0 || d.Commission < 0 || d.Lat < -90 || d.Lat > 90 || d.Lon < -180 || d.Lon > 180 {
+		if !manager || d == nil || d.Assigned != x.User || strings.TrimSpace(d.Subject) == "" || strings.TrimSpace(d.Home) == "" || strings.TrimSpace(d.Caption) == "" || d.Document == "" || !validDate(d.Deadline) || d.Fee < 0 || d.Fee > 1e9 || d.Lat < -90 || d.Lat > 90 || d.Lon < -180 || d.Lon > 180 {
 			return problem("job", "check subject, caption, address, deadline, document and assignment")
 		}
 		d.History = nil
+		d.IntakeID, d.Client, d.Documents = "", "", nil
 		d.Status = "Assigned"
 		d.Revision = 1
 		if x.Job != "" {
 			if j == nil || j.Revision != x.Revision || j.Status == "Served" || j.Status == "Returned" {
 				return problem("job", "refresh the job before editing")
+			}
+			d.IntakeID, d.Client, d.Documents = j.IntakeID, j.Client, j.Documents
+			if j.IntakeID != "" {
+				d.Fee = j.Fee
 			}
 			d.Revision = j.Revision + 1
 			if j.Assigned == d.Assigned && j.Status == "Accepted" {
@@ -109,6 +117,8 @@ func (e *Engine) Civil(a Actor, x CivilAction, manager bool) error {
 		} else {
 			x.Job = fmt.Sprintf("CS-%05d", len(b.Jobs)+1)
 		}
+		d.Fee = math.Round(d.Fee*100) / 100
+		d.Commission = serviceCommission(d.Fee)
 		d.ID = x.Job
 		x.Result = x.User
 	case "Delivery":
@@ -208,13 +218,13 @@ func (s *State) applyCivil(ev ledger.Event) (bool, error) {
 	x.At = ev.At
 	x.By = ev.Actor
 	sh := b.Staff[x.User]
-	if sh == nil {
+	if sh == nil && x.Kind != "Intake" {
 		sh = &CivilShift{Duty: "Off Duty"}
 		b.Staff[x.User] = sh
 	}
 	j := b.Jobs[x.Job]
 	switch x.Kind {
-	case "Assign":
+	case "Intake", "Assign":
 		if j != nil {
 			x.Details.History = j.History
 		}
@@ -265,4 +275,30 @@ func (s *State) applyCivil(ev ledger.Event) (bool, error) {
 	}
 	j.History = append(j.History, x)
 	return true, nil
+}
+
+func (e *Engine) QueuePaidCivil(d CivilJob) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if d.IntakeID == "" {
+		return "", fmt.Errorf("missing intake")
+	}
+	for _, j := range e.st.Civil.Jobs {
+		if j.IntakeID == d.IntakeID {
+			return j.ID, nil
+		}
+	}
+	d.ID = fmt.Sprintf("CS-%05d", len(e.st.Civil.Jobs)+1)
+	d.Commission = serviceCommission(d.Fee)
+	d.Status = "Unassigned"
+	d.Assigned = ""
+	d.Revision = 1
+	_, err := e.write(SystemActor, EvCivil, refs{}, CivilAction{Kind: "Intake", Key: d.IntakeID, Job: d.ID, Details: &d})
+	return d.ID, err
+}
+
+// Round the server's two-fifths share to the nearest cent.
+func serviceCommission(fee float64) float64 {
+	cents := int64(math.Round(fee * 100))
+	return float64((cents*2+2)/5) / 100
 }

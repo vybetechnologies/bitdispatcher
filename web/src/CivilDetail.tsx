@@ -19,7 +19,6 @@ const fields = [
   'Safety',
   'Tasks',
   'Fee',
-  'Commission',
   'Lat',
   'Lon',
 ] as const
@@ -35,7 +34,6 @@ const labels: Record<string, string> = {
   Safety: 'Safety · weapons, violence, orders, dogs, gates',
   Tasks: 'Pickup / drop-off tasks',
   Fee: 'Service fee ($)',
-  Commission: 'Commission ($)',
   Lat: 'Latitude',
   Lon: 'Longitude',
   Instructions: 'Client and service instructions',
@@ -51,6 +49,8 @@ export function Editor({
   send: Send
   close: () => void
 }) {
+  const [fee,setFee]=useState(job?.Fee ?? 0)
+  const commission=Math.round(Math.round(fee*100)*2/5)/100
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -67,7 +67,7 @@ export function Editor({
         Lat: Number(raw.Lat),
         Lon: Number(raw.Lon),
         Fee: Number(raw.Fee),
-        Commission: Number(raw.Commission),
+        Commission: commission,
         Photo: (await photo(image?.size ? image : undefined)) || job?.Photo || '',
       }
       if (await send({ Kind: 'Assign', Details, User: Details.Assigned, Job: job?.ID, Revision: job?.Revision }))
@@ -115,17 +115,23 @@ export function Editor({
                 type={
                   ['DOB', 'Deadline'].includes(k)
                     ? 'date'
-                    : ['Fee', 'Commission', 'Lat', 'Lon'].includes(k)
+                    : ['Fee', 'Lat', 'Lon'].includes(k)
                       ? 'number'
                       : 'text'
                 }
-                step="any"
+                step={k==='Fee'?'0.01':'any'}
+                readOnly={k==='Fee' && !!job?.IntakeID}
+                min={k==='Fee'?0:undefined}
+                onChange={k==='Fee'?e=>setFee(Number(e.target.value)):undefined}
                 required={['Caption', 'Document', 'Subject', 'Deadline', 'Home'].includes(k)}
                 defaultValue={job?.[k]}
               />
             )}
           </label>
         ))}
+        <output className="rounded border border-slate-700 p-3" aria-live="polite">
+          Server (40%) · {money(commission)}<br/>LAS before expenses · {money(fee-commission)}
+        </output>
         <datalist id="documents">
           {['Summons', 'Subpoena', 'Eviction', 'Small claims', 'Notice', 'Other civil papers'].map((v) => (
             <option key={v}>{v}</option>
@@ -374,7 +380,7 @@ export function Detail({
           </span>
           {manager && !served && j.Status !== 'Returned' && (
             <button className="btn" onClick={edit}>
-              Edit / reassign
+              {j.Status === 'Unassigned' ? 'Assign server' : 'Edit / reassign'}
             </button>
           )}
         </div>
@@ -382,6 +388,7 @@ export function Detail({
           {j.Photo && <img className="h-24 rounded" src={j.Photo} alt="Subject" />}
           <div>
             <h2 className="text-xl font-semibold">{j.Subject}</h2>
+            {j.IntakeID && <section className="space-y-2"><strong>Paid online · ${j.Fee} · {j.IntakeID}</strong><p>{j.Client}</p>{j.Documents?.map((name,i)=><a key={i} className="btn" href={"./api/civil/"+(manager?"manage":"jobs")+"/"+j.ID+"/files/"+i}>Download {name}</a>)}</section>}
             {j.DOB}
             <p>
               {j.Caption} · {j.Number}
@@ -417,7 +424,7 @@ export function Detail({
         <p className="whitespace-pre-wrap">{j.Instructions}</p>
         {j.Tasks && <p>Tasks · {j.Tasks}</p>}
         <p className="text-xs text-slate-400">
-          Fee {money(j.Fee)} · Commission {money(j.Commission)}
+          Service fee {money(j.Fee)} · Server commission {money(j.Commission)}{manager && <> · LAS before expenses {money(j.Fee-j.Commission)}</>}
         </p>
         {!manager && j.Status === 'Assigned' && (
           <>

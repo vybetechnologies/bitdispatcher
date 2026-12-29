@@ -24,6 +24,9 @@ func (s *Server) civilRoutes() {
 	if s.LAS && !s.isTraining {
 		stop := make(chan struct{})
 		s.civilStop = stop
+		if s.intake.dir != "" {
+			go s.processNotices(stop)
+		}
 		go func() {
 			tick := time.NewTicker(10 * time.Second)
 			defer tick.Stop()

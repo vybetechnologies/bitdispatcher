@@ -273,6 +273,10 @@ func (s *Server) squareWebhook(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	})
+	if match.Number == "" && s.intake.settle(s, p) != nil {
+		fail(w, 503, "retry settlement")
+		return
+	}
 	if match.Number != "" && s.settleSquare(&match, cfg, p, event.ID) != nil {
 		fail(w, 409, "payment could not be matched")
 		return

@@ -20,6 +20,9 @@ export type Entry = {
 export type Job = {
   ID: string
   Assigned: string
+  IntakeID?: string
+  Client?: string
+  Documents?: string[]
   Caption: string
   Number: string
   Court: string
