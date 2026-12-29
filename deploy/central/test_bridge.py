@@ -44,6 +44,24 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.receive(start);b.receive(tx);b.receive(tx)
         self.assertEqual(b.queue.qsize(),1)
         self.assertEqual(b.queue.get_nowait()[-3:],('officer','10-92','Test Street'))
+    async def test_simulation(self):
+        import time
+        from unittest.mock import AsyncMock
+        b=self.b
+        b.mode='shadow'
+        b.speak=AsyncMock()
+        b.cad=lambda path,data:dict(live=False,reply='Simulation only. Receiving Well' if data['Claimed']!='wrong' else 'Unit mismatch')
+        for i,(phrase,claim) in enumerate([('Central on scene',''),('Central ten two','wrong'),('Central 10:02','')]):
+            b.queue.put_nowait((1,time.time(),str(i),False,{},claim,'officer',command(phrase,.99),''))
+        task=asyncio.create_task(b.radio())
+        try:
+            async with asyncio.timeout(2):
+                while not b.speak.await_count:await asyncio.sleep(.01)
+            b.speak.assert_awaited_once_with('officer','Central. Ten four. Simulation only.',True)
+            self.assertTrue(b.queue.empty())
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
     async def test_private_audio(self):
         b=self.b
         events=[]

@@ -33,4 +33,4 @@ Listen to the prompt, then say “Central confirm check” within 45 seconds or 
 Use Load Central check in MDT records within two minutes. The same assignment must remain active.
 Results use the local MDT filters and exact matches only. No external or warrant database query is made.
 A records notice can include an informational tag. Verify details in MDT. No match does not establish clearance.
-Shadow mode suppresses searches and replies. Test channel reception with “Central ten two” before live use.
+Shadow mode suppresses searches and operational replies. A mapped radio check (10-02) receives a private simulation acknowledgement. Test channel reception with “Central ten two” before live use.

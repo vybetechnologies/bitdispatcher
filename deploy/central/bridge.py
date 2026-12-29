@@ -77,6 +77,8 @@ def command(transcript, confidence):
         return '10-31' if re.search(r'\b(officer down|31|thirty one)\b',text) else '10-57'
     if confidence<0.88:
         return 'unclear'
+    if text in ('10 2','10 02','ten 2','ten two','ten too','ten to','radio check'):
+        return '10-02'
     if text in PLAIN:
         return PLAIN[text]
     if re.fullmatch(r'10\d{2,4}',text):
@@ -180,13 +182,18 @@ class Bridge:
             elif ('channel' not in m and m.get('username') and m['username']!=self.name
                   and not m.get('message_id') and m.get('from',m['username'])==m['username']):
                 self.streams[sid]=(m['username'],time.time(),True)
+            if sid in self.streams and self.mode=='shadow':
+                logging.warning('Simulation: inbound audio stream')
         if cmd!='on_transcription' or sid not in self.streams: return
+        if self.mode=='shadow':logging.warning('Simulation: transcription received')
         sender,ts,direct=self.streams.pop(sid)
         if m.get('sender')!=sender or m.get('truncated') or time.time()-ts>40: return
         text=m.get('text','').strip()
         match=re.fullmatch(r'(.+?)\s+at\s+(.+)',text,re.I)
         words,claimed=parse_identity(match[1] if match else text)
         code=command(words,float(m.get('confidence',0)))
+        if self.mode=='shadow':
+            logging.warning('Simulation: %s','radio check' if code=='10-02' else 'unrecognized' if code in (None,'unclear') else 'other command')
         if not code:return
         place=''
         if match:
@@ -213,6 +220,11 @@ class Bridge:
             try:
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
+                if (self.mode=='shadow' and res.get('live') is False and code=='10-02'
+                        and text=='Simulation only. Receiving Well'):
+                    await self.speak(sender,'Central. Ten four. Simulation only.',True)
+                    logging.warning('Simulation: private radio check transmitted')
+                    continue
                 if code=='10-09' and sender in self.last and time.monotonic()-self.last[sender][0]<60:
                     text=self.last[sender][1]
                 if self.mode=='live' and res.get('live') is True:
