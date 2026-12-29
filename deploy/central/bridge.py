@@ -176,6 +176,7 @@ class Bridge:
         self.channel=env['ZELLO_CHANNEL']
         self.seq=0
         self.pending={}
+        self.decoding=set()
         self.audio={}
         self.local_tasks=set()
         self.streams={}
@@ -239,19 +240,21 @@ class Bridge:
             elif ('channel' not in m and m.get('username') and m['username']!=self.name
                   and not m.get('message_id') and m.get('from',m['username'])==m['username']):
                 self.streams[sid]=(m['username'],time.time(),True)
-            if sid in self.streams and self.mode=='shadow':
-                logging.warning('Simulation: inbound audio stream')
+            if sid in self.streams and self.mode in ('shadow','live'):
+                logging.info('Inbound audio stream')
                 if (m.get('codec')=='opus' and self.streams[sid][0] in ('admin','dylan.sebesta')
                         and len(self.audio)<4):
                     self.audio[sid]=[]
-        if cmd=='on_stream_stop' and sid in self.streams and self.mode=='shadow':
+        if cmd=='on_stream_stop' and sid in self.streams and self.mode in ('shadow','live'):
             sender,ts,direct=self.streams[sid]
             frames=self.audio.pop(sid,None)
             if frames and len(self.local_tasks)<2:
+                self.decoding.add((sid,ts))
                 task=asyncio.create_task(self.listen(sid,ts,frames))
+                task.add_done_callback(lambda _,key=(sid,ts):self.decoding.discard(key))
                 self.local_tasks.add(task)
                 task.add_done_callback(self.local_tasks.discard)
-            elif direct and sender in ('admin','dylan.sebesta'):
+            elif self.mode=='shadow' and direct and sender in ('admin','dylan.sebesta'):
                 asyncio.get_running_loop().call_later(3,self.receipt,sid,ts)
             return
         if cmd!='on_transcription' or sid not in self.streams: return
@@ -262,7 +265,8 @@ class Bridge:
                 'exact' if m.get('sender')==sender else 'missing' if not m.get('sender') else
                 'case' if str(m['sender']).casefold()==sender.casefold() else 'different',
                 bool(m.get('truncated')),time.time()-ts>40,m.get('confidence') if isinstance(m.get('confidence'),(float,int)) else 'missing')
-        if m.get('truncated') or time.time()-ts>40:return
+        if m.get('truncated') or time.time()-ts>40 or not 0<=float(m.get('confidence',0))<=1:return
+        if self.mode=='shadow' and (sid in self.audio or (sid,ts) in self.decoding):return
         # A fixed radio test is addressed only to the original Zello stream
         # account. Never forward a mismatched transcript to CAD.
         check=False
@@ -312,7 +316,7 @@ class Bridge:
         frames.append((seq,packet[9:]))
 
     async def listen(self,sid,ts,frames):
-        # Local recognition is a simulation preview only. It cannot issue commands.
+        # Local grammar recognition never authorizes a CAD mutation.
         try:
             from listen import recognize
             packets=[frame for _,frame in frames]
@@ -321,7 +325,7 @@ class Bridge:
             logging.warning('Local recognition unavailable (%s)',type(exc).__name__)
             words,confidence='',0
         stream=self.streams.get(sid)
-        if self.mode!='shadow' or not stream or stream[1]!=ts or time.time()-ts>40:return
+        if self.mode not in ('shadow','live') or not stream or stream[1]!=ts or time.time()-ts>40:return
         sender,_,direct=stream
         phrase,claimed=parse_identity(words)
         code=command(phrase,confidence)
@@ -341,6 +345,18 @@ class Bridge:
             if phrase=='central ten for':code='10-04'
             elif phrase=='central on scene':code='10-97'
         if code=='unclear' and confidence>=.55 and command(phrase,1)=='10-02':code='10-02'
+        if self.mode=='shadow' and not claimed and code=='10-02' and confidence>=.88 and '[unk]' not in phrase and phrase.startswith('central ') and not self.queue.full():
+            self.streams.pop(sid,None)
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,code,''))
+            return
+        if self.mode=='live':
+            self.streams.pop(sid,None)
+            if self.queue.full() or not (direct or 'central' in phrase.split()):return
+            if not claimed and code in ('10-02','10-36') and confidence>=.60:
+                self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,code,''))
+            else:
+                self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'unclear',''))
+            return
         if claimed or code in (None,'unclear') or self.queue.full():
             logging.warning('Simulation: local command unverified')
             if direct or 'central' in phrase.split():
@@ -362,7 +378,7 @@ class Bridge:
         async for packet in self.ws:
             if isinstance(packet,str):
                 self.receive(json.loads(packet))
-            elif self.mode=='shadow':self.audio_packet(packet)
+            elif self.mode in ('shadow','live'):self.audio_packet(packet)
         raise ConnectionError('Zello disconnected')
     async def radio(self):
         while True:
@@ -412,10 +428,15 @@ class Bridge:
             await self.online.wait()
             now=time.monotonic()
             self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<50}
-            self.audio={k:v for k,v in self.audio.items() if k in self.streams and self.mode=="shadow"}
+            self.audio={k:v for k,v in self.audio.items() if k in self.streams and self.mode in ("shadow","live")}
             self.sent={k:v for k,v in self.sent.items() if now-v<240}
             try:
                 result=await asyncio.to_thread(self.cad,'poll',{})
+                if self.mode!=result['mode']:
+                    self.streams.clear()
+                    self.audio.clear()
+                    self.last.clear()
+                    while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
                 for row in result['messages']:
                     if self.mode!='live' or row['id'] in self.sent:continue

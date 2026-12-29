@@ -125,6 +125,17 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
             item=b.queue.get_nowait()
             self.assertEqual(item[-2],expected)
             self.assertEqual(item[3],False if sid==1 else 'check-only')
+    async def test_mapped_check(self):
+        b=self.b
+        b.mode='shadow'
+        b.receive(dict(command='on_stream_start',channel='Test',stream_id=9,codec='opus',**{'from':'admin'}))
+        b.audio_packet(struct.pack('!BII',1,9,1)+b'frame')
+        b.receive(dict(command='on_transcription',stream_id=9,sender='other',text='Central on scene',confidence=.99))
+        with patch('listen.recognize',return_value=('central ten two',.95)):
+            b.receive(dict(command='on_stream_stop',stream_id=9))
+            await asyncio.gather(*b.local_tasks)
+        self.assertEqual(b.queue.get_nowait()[3:],(False,{},'','admin','10-02',''))
+        self.assertTrue(b.queue.empty())
     async def test_local_stream(self):
         b=self.b
         b.mode='shadow'
@@ -142,7 +153,15 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(8,b.audio)
         b.mode='live'
         b.receive(dict(start,stream_id=9))
-        self.assertNotIn(9,b.audio)
+        self.assertIn(9,b.audio)
+        for sid,phrase,expected in [(10,'central my status','desk-status'),(11,'central on scene','unclear'),(12,'central ten two','10-02'),(13,'central officer down','unclear')]:
+            b.receive(dict(start,stream_id=sid))
+            b.audio_packet(struct.pack('!BII',1,sid,1)+b'frame')
+            b.receive(dict(command='on_transcription',stream_id=sid,sender='other',confidence=.99,text='Central on scene'))
+            with patch('listen.recognize',return_value=(phrase,.99)):
+                b.receive(dict(command='on_stream_stop',stream_id=sid))
+                await asyncio.gather(*b.local_tasks)
+            self.assertEqual(b.queue.get_nowait()[-2],expected)
 
     async def test_private_audio(self):
         b=self.b
