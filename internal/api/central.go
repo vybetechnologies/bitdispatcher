@@ -64,6 +64,21 @@ func centralSpell(id string) string {
 	return strings.Join(words, " ")
 }
 func centralAddress(v string) string { return strings.ToUpper(strings.Join(strings.Fields(v), " ")) }
+func (s *Server) centralPatrolUnits() map[string]string {
+	users := s.Auth.List()
+	out := map[string]string{}
+	s.Eng.Read(func(st *cad.State) {
+		for _, user := range users {
+			if user.Disabled || user.Demo || user.MDTUnit == "" || !slices.Contains(user.Duties, auth.DutyField) {
+				continue
+			}
+			if u := st.Units[user.MDTUnit]; u != nil && u.Type == "patrol" {
+				out[user.MDTUnit] = user.Username
+			}
+		}
+	})
+	return out
+}
 func (s *Server) centralRoutes() {
 	if s.isTraining || s.DataDir == "" {
 		return
@@ -90,7 +105,7 @@ func (s *Server) centralRoutes() {
 		if len(fallback) >= 4 {
 			suffix = fallback[len(fallback)-4:]
 		}
-		writeJSON(w, 200, map[string]any{"config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
+		writeJSON(w, 200, map[string]any{"patrolUnits": s.centralPatrolUnits(), "config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
 	})
 	s.handle("PUT /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, a cad.Actor) {
 		var c centralConfig
@@ -116,12 +131,21 @@ func (s *Server) centralRoutes() {
 				}
 				used[name] = true
 			}
+			patrol := s.centralPatrolUnits()
 			sites := map[string]bool{}
 			for _, v := range c.Sites {
 				key := centralAddress(v.Address)
 				if key == "" || sites[key] || v.Lat < 45 || v.Lat > 50 || v.Lon < -105 || v.Lon > -95 || len(v.Units) == 0 {
 					fail(w, 400, "Use unique covered addresses with local coordinates and eligible units.")
 					return
+				}
+				selected := map[string]bool{}
+				for _, unit := range v.Units {
+					if selected[unit] || patrol[unit] == "" || !used[patrol[unit]] {
+						fail(w, 400, "Each site needs distinct patrol units with active radio mappings.")
+						return
+					}
+					selected[unit] = true
 				}
 				sites[key] = true
 			}
@@ -217,10 +241,10 @@ func (s *Server) centralRoutes() {
 		}
 		if strings.HasPrefix(x.Code, "desk-") {
 			msg := "Central. Use a private message."
-			if x.Direct {
+			if x.Direct || x.Code == "desk-status" {
 				msg = d.dispatchRequest(s, x.Sender, unit, x.ID, x.Code, x.Place)
 			}
-			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live", "briefing": x.Direct && (x.Code == "desk-status" || x.Code == "desk-assignment")})
+			writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live", "briefing": x.Code == "desk-status" || x.Direct && x.Code == "desk-assignment"})
 			return
 		}
 		if strings.HasPrefix(x.Code, "records-") {
@@ -329,8 +353,12 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 			n.Priority = 4
 			n.LocVerified = true
 			n.Location = &ng911.Location{Address: site.Address, Lat: &site.Lat, Lon: &site.Lon}
+			patrol := s.centralPatrolUnits()
 			for _, account := range d.config.Accounts {
 				unit := s.Auth.MDTUnitFor(account)
+				if patrol[unit] != account {
+					continue
+				}
 				if unit != "" && slices.Contains(site.Units, unit) {
 					allow[unit] = true
 				}

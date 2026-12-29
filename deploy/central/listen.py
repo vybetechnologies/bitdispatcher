@@ -11,7 +11,7 @@ def bind(lib, name, result, *args):
     fn.restype, fn.argtypes = result, args
     return fn
 
-def recognize(frames):
+def recognize(frames,grammar=None):
     global _model
     with _lock:
         ptr, num, data = c.c_void_p, c.c_int, c.c_char_p
@@ -28,7 +28,11 @@ def recognize(frames):
             raise RuntimeError('Opus unavailable')
         rec = None
         try:
-            rec = bind(vosk,'vosk_recognizer_new',ptr,ptr,c.c_float)(_model[1],16000)
+            if grammar:
+                rec = bind(vosk,'vosk_recognizer_new_grm',ptr,ptr,c.c_float,data)(
+                    _model[1],16000,json.dumps(grammar).encode())
+            else:
+                rec = bind(vosk,'vosk_recognizer_new',ptr,ptr,c.c_float)(_model[1],16000)
             if not rec:
                 raise RuntimeError('speech recognizer unavailable')
             bind(vosk,'vosk_recognizer_set_words',None,ptr,num)(rec,1)

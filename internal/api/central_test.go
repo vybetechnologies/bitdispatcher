@@ -80,6 +80,9 @@ func TestCentralCheck(t *testing.T) {
 	must(err)
 	d := centralDesk{config: centralConfig{Mode: "live", Accounts: map[string]string{"radio": "officer"}}, seen: map[string]bool{}}
 	d.recordRoute(s)
+	if s.centralPatrolUnits()["SEC1"] != "officer" {
+		t.Fatal("patrol mapping")
+	}
 	q := mdtLookupQuery{Kind: "vehicle", Plate: "ZYX987", State: "ND"}
 	run := func(code, id string) string { return d.records(s, "radio", "SEC1", "records-"+code, q, id) }
 	if !strings.Contains(run("start", "1"), "unavailable") {

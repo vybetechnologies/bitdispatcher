@@ -10,6 +10,7 @@ type Config = {
   Sites: Site[] | null
 }
 type Desk = {
+  patrolUnits: Record<string,string>
   config: Config
   codes: Record<string, string>
   greeting: string
@@ -178,39 +179,36 @@ export default function Central() {
           >
             Add radio
           </button>
-          <h3 className="font-semibold">Approved patrol sites</h3>
+          <h3 className="font-semibold">Approved patrol sites · {sites.length}</h3>
+          <p className="text-slate-300">Add a contracted address and verified coordinates. Central can assign an available, mapped patrol unit only when the caller confirms the exact address. Save in simulation to review coverage before activation.</p>
+          {!sites.length && <p className="text-amber-300">No coverage configured. Automatic patrol assignment is unavailable.</p>}
           {sites.map((site, i) => (
             <div
               key={i}
               className="grid gap-2 sm:grid-cols-2 border-t border-slate-700 pt-3"
             >
-              {(['Address', 'Lat', 'Lon', 'Units'] as const).map((k) => (
+              {(['Address', 'Lat', 'Lon'] as const).map((k) => (
                 <label key={k} className="label">
                   {
                     {
                       Address: 'Full service address',
                       Lat: 'Latitude',
                       Lon: 'Longitude',
-                      Units: 'Eligible unit IDs, comma separated',
+
                     }[k]
                   }
                   <input
                     className="input"
                     type={k === 'Lat' || k === 'Lon' ? 'number' : 'text'}
                     step="any"
-                    value={k === 'Units' ? site.Units.join(',') : site[k]}
+                    value={site[k] || ''}
                     onChange={(e) =>
                       setSites(
                         sites.map((s, j) =>
                           j === i
                             ? {
                                 ...s,
-                                [k]:
-                                  k === 'Units'
-                                    ? e.target.value.split(',')
-                                    : k === 'Address'
-                                      ? e.target.value
-                                      : Number(e.target.value),
+                                [k]: k === 'Address' ? e.target.value : Number(e.target.value),
                               }
                             : s,
                         ),
@@ -219,6 +217,21 @@ export default function Central() {
                   />
                 </label>
               ))}
+              <fieldset className="sm:col-span-2 space-y-2">
+                <legend className="font-medium">Eligible patrol units</legend>
+                {Array.from(new Set([...Object.keys(desk.patrolUnits || {}), ...site.Units])).sort().map(unit => {
+                  const user = desk.patrolUnits?.[unit]
+                  const mapped = !!user && accounts.some(([z, u]) => z.trim() && u.trim().toLowerCase() === user)
+                  const selected = site.Units.includes(unit)
+                  if (!mapped && !selected) return null
+                  return <label key={unit} className="flex items-center gap-2">
+                    <input type="checkbox" checked={selected} onChange={() => setSites(sites.map((s,j) => j !== i ? s : {...s,Units:selected?s.Units.filter(x=>x!==unit):[...s.Units,unit]}))}/>
+                    <span className="font-mono">{unit}</span>
+                    {mapped ? user : <span className="text-amber-300">Unavailable · remove or restore radio mapping</span>}
+                  </label>
+                })}
+                {!site.Units.length && <p className="text-amber-300">Select at least one unit. Add a radio mapping above if needed.</p>}
+              </fieldset>
               <button
                 className="btn"
                 onClick={() => setSites(sites.filter((_, j) => i !== j))}

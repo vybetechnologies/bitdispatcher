@@ -105,6 +105,19 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         finally:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
+    async def test_channel_status(self):
+        b=self.b
+        b.mode='shadow'
+        for sid,phrase,expected in [(1,'central my status','desk-status'),(2,'central on scene','10-97'),(3,'central what time is it','10-36'),(4,'central [unk]','audio-only')]:
+            b.receive(dict(command='on_stream_start',channel='Test',stream_id=sid,codec='opus',**{'from':'admin'}))
+            b.audio_packet(struct.pack('!BII',1,sid,1)+b'frame')
+            b.receive(dict(command='on_transcription',stream_id=sid,sender='different',confidence=.70,text='unverified'))
+            with patch('listen.recognize',return_value=(phrase,.76)):
+                b.receive(dict(command='on_stream_stop',stream_id=sid))
+                await asyncio.gather(*b.local_tasks)
+            item=b.queue.get_nowait()
+            self.assertEqual(item[-2],expected)
+            self.assertEqual(item[3],False if sid==1 else 'check-only')
     async def test_local_stream(self):
         b=self.b
         b.mode='shadow'

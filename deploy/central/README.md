@@ -51,3 +51,5 @@ then “Central confirm update” within 45 seconds. “Central cancel update”
 A change to the call revision or assignment invalidates the request. Routine closure is limited to single-unit
 on-scene SITE or PATROL calls of priority 4 or lower urgency without modifiers, reports, people, vehicles or priority notes.
 Automatic phone dispatch requires an eligible unit and an exact verified site. Other intake routes to staff.
+
+On LAS Dispatch, “Central my status” also returns a private unit status. Assignment details require a direct request. Use Admin → Integrations → Central Dispatch → Approved patrol sites to enter verified coordinates and select eligible radio-mapped patrol units.

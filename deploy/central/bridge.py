@@ -48,10 +48,19 @@ def parse_identity(transcript):
         digits=''.join(str(DIGITS.index(v)) for v in parts)
     return 'central '+m[5], '12-'+chr(65+ALPHABET.index(m[2]))+'-'+digits
 
+PREVIEW_GRAMMAR=['[unk]','central radio check','central my status','central unit status',
+                 'central what is my status','central status','central my assignment',
+                 'central read back my assignment','central what is my assignment',
+                 'central correct time','central what time is it','central ten four',
+                 'central run person','central run plate','central close routine call',
+                 'central add note','central confirm update','central confirm check']+[
+                 'central '+p for p in PLAIN]+['central ten '+p for p in SPOKEN if not any(c.isdigit() for c in p)]
+
 def dispatch_request(words,confidence):
     if not .90<=confidence<=1:return None
     phrase=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
-    actions={'central my status':'desk-status','central unit status':'desk-status',
+    actions={'central status':'desk-status','central what is my status':'desk-status',
+             'central what is my assignment':'desk-assignment','central my status':'desk-status','central unit status':'desk-status',
              'central my assignment':'desk-assignment','central read back my assignment':'desk-assignment',
              'central close routine call':'desk-close','central confirm update':'desk-confirm',
              'central cancel update':'desk-cancel'}
@@ -261,9 +270,9 @@ class Bridge:
             if req:
                 code,query=req
                 if not direct:query={}
-        if direct and code not in ('10-31','10-57'):
+        if code not in ('10-31','10-57'):
             action=dispatch_request(text,float(m.get('confidence',0)))
-            if action:code,place=action
+            if action and (direct or action[0]=='desk-status'):code,place=action
         if direct and not code.startswith('desk-') and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
         level=0 if code in ('10-31','10-57') else 1
         self.queue.put_nowait((level,ts,uuid.uuid4().hex,direct,query,claimed,sender,code,place))
@@ -281,7 +290,8 @@ class Bridge:
         # Local recognition is a simulation preview only. It cannot issue commands.
         try:
             from listen import recognize
-            words,confidence=await asyncio.to_thread(recognize,[frame for _,frame in frames])
+            packets=[frame for _,frame in frames]
+            words,confidence=await asyncio.to_thread(recognize,packets,PREVIEW_GRAMMAR)
         except Exception as exc:
             logging.warning('Local recognition unavailable (%s)',type(exc).__name__)
             words,confidence='',0
@@ -290,10 +300,16 @@ class Bridge:
         sender,_,direct=stream
         phrase,claimed=parse_identity(words)
         code=command(phrase,confidence)
-        action=dispatch_request(phrase,confidence) if direct else None
-        if action and not claimed and action[0] in ('desk-status','desk-assignment') and not self.queue.full():
+        action=dispatch_request(phrase,1) if confidence>=.60 and '[unk]' not in phrase else None
+        if phrase.startswith('central ') and '[unk]' not in phrase and confidence>=.50:
+            code=command(phrase,1)
+            if phrase in ('central correct time','central what time is it'):code='10-36'
+        if action and action[0]=='desk-assignment' and not direct:
+            code='private-only'
+        if phrase.startswith(('central run ','central confirm check')):code='records-preview'
+        if action and not claimed and (action[0]=='desk-status' or direct and action[0]=='desk-assignment') and not self.queue.full():
             self.streams.pop(sid,None)
-            self.queue.put_nowait((1,ts,uuid.uuid4().hex,True,{},'',sender,action[0],''))
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,action[0],''))
             return
         if phrase=='radio check' and confidence>=.55:code='10-02'
         if code=='unclear' and confidence>=.6:
@@ -302,7 +318,9 @@ class Bridge:
         if code=='unclear' and confidence>=.55 and command(phrase,1)=='10-02':code='10-02'
         if claimed or code in (None,'unclear') or self.queue.full():
             logging.warning('Simulation: local command unverified')
-            if direct:self.receipt(sid,ts)
+            if direct or 'central' in phrase.split():
+                self.streams.pop(sid,None)
+                if not self.queue.full():self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'audio-only',''))
             return
         logging.warning('Simulation: local command recognized')
         self.streams.pop(sid,None)
@@ -329,7 +347,13 @@ class Bridge:
                 if direct=='check-only':
                     if self.mode=='shadow' and (await asyncio.to_thread(self.cad,'poll',{}))['mode']=='shadow':
                         reply='Central. Simulation only. Audio received. Command not verified.'
-                        if code=='10-02':reply='Central. Ten four. Simulation only.'
+                        if code=='private-only':reply='Central. Request your assignment by private message.'
+                        elif code=='records-preview':reply='Central. Simulation only. Records search unavailable. Use your terminal.'
+                        elif code=='10-36':
+                            from datetime import datetime
+                            from zoneinfo import ZoneInfo
+                            reply='Central. '+datetime.now(ZoneInfo('America/Chicago')).strftime('%H %M')+' Central time. Simulation only.'
+                        elif code=='10-02':reply='Central. Ten four. Simulation only.'
                         elif code.startswith('10-') and code in SPOKEN.values():
                             reply='Central. Simulation only. Heard ten '+ ' '.join(DIGITS[int(x)] for x in code[3:])+'. No action taken.'
                         await self.speak(sender,reply,True)
@@ -337,7 +361,7 @@ class Bridge:
                     continue
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
                 text=res['reply']
-                if direct is True and code.startswith('desk-'):
+                if code.startswith('desk-'):
                     if res.get('briefing') is True or self.mode=='live' and res.get('live') is True:
                         await self.speak(sender,text,True)
                     continue
