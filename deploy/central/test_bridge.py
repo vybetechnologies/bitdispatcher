@@ -48,6 +48,18 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.streams[12]=('admin',ts,False)
         b.receive(dict(command='on_transcription',stream_id=12,sender='admin',text='Central, officer down',confidence=.95))
         self.assertEqual(b.panic_queue.get_nowait()[3],'10-31')
+    def test_civil_mapping(self):
+        b=self.b
+        b.mode='live'
+        b.civil={'server1'}
+        start=dict(command='on_stream_start',channel='Test',codec='opus',stream_id=43,**{'from':'server1'})
+        b.receive(start)
+        self.assertIn(43,b.audio)
+        b.receive(dict(start,stream_id=44,**{'from':'unmapped'}))
+        self.assertNotIn(44,b.audio)
+        b.receive(dict(command='on_text_message',channel='Test',text='Central backup',message_id=105,**{'from':'server1'}))
+        self.assertEqual(b.queue.get_nowait()[-2],'10-55')
+
     def test_records(self):
         from bridge import record_request
         self.assertEqual(record_request('Central run North Dakota plate Alpha Bravo one two',.99)[1]['plate'],'AB12')

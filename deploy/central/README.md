@@ -68,3 +68,11 @@ The postal locality list is derived from the zipcodes 1.3.0 dataset on PyPI. It 
 In live mode use the MDT emergency button or send PANIC by Zello text to Central or LAS Dispatch. Voice example on LAS Dispatch is “Central, panic.” The native Zello emergency button is separate and has no documented Channel API emergency event. Voice recognition and radio delivery can fail. Use your alternate emergency procedure if CAD receipt is unconfirmed. This does not contact 911.
 
 CAD keeps the emergency open for explicit acknowledgment. Management paging follows existing ActiveAlert configuration. Central sends directed alerts to other on-duty mapped security radios and reminds them after a minute if still open. Offline MDT events require connectivity to reach CAD. Use simulation or isolated fixtures for testing.
+
+## Civil dispatch
+
+Create a Process server in Users & positions. In Central Dispatch, save their exact Zello login under Process servers and enroll them on LAS Dispatch in Zello Work. Keep officer radio mappings separate. Civil radios cannot issue security commands. Use Civil in the dispatch toolbar to review shifts and check-ins, send messages and assign waiting jobs. Management receives ActiveAlert notifications for paid intake and civil safety events. Personal assignment pages require the recipient's existing ActiveAlert mapping.
+
+Central maps 10-8 to Available, 10-7 to Off Duty, and en route or on scene to Serving with an accepted job. Ask for status or assignment counts. Use the Civil Service workspace for acceptance, attempts and completion. Backup and panic create civil safety alerts. They do not call public emergency services.
+
+For a person check use the Civil Service workspace or contact Central privately. A shared channel transmission is audible to other members. Radio searches require one accepted assignment or an active check-in that disambiguates multiple accepted jobs. Confirm the job and purpose. The reply gives a possible match count and safety reminder only.

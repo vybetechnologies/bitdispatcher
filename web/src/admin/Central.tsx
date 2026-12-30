@@ -10,6 +10,8 @@ type Config = {
   Sites: Site[] | null
 }
 type Desk = {
+  servers?:Record<string,string>
+  civilRadios?:Record<string,string>
   dutyUnits?: Record<string,string>
   patrolUnits: Record<string,string>
   config: Config
@@ -179,6 +181,7 @@ export default function Central() {
           >
             Add radio
           </button>
+          <CivilRadios desk={desk} />
           <h3 className="font-semibold">Patrol site overrides · {sites.length}</h3>
           <p className="text-slate-300">Set verified coordinates and limit eligible units for a specific address. Other routine calls use the caller-confirmed street, city, state and ZIP. Without coordinates, CAD cannot rank units by distance.</p>
           {!sites.length && <p className="text-amber-300">No overrides. All available mapped patrol units are eligible for routine calls in supported postal areas.</p>}
@@ -358,4 +361,15 @@ function Operations({units}:{units:Record<string,string>}) {
  {callbacks.length===0 && <p>No pending callbacks</p>}
  {callbacks.map(id=><button className="btn" type="button" key={id} disabled={!ready} onClick={()=>call('',id)}>Return requested call · {id}</button>)}
  </div>
+}
+
+function CivilRadios({desk}:{desk:Desk}){
+ const [rows,set]=useState<Record<string,string>>(desk.civilRadios||{})
+ const [busy,lock]=useState(false)
+ return <section className="space-y-2 rounded border border-slate-700 p-3">
+ <h3 className="font-semibold">Process servers · shared dispatch channel</h3>
+ <p>Add or edit process servers in <a className="text-sky-300 underline" href="#/admin/users">Users</a>. Enter their exact Zello login here. Leave blank to disconnect. Civil radios have no patrol permissions.</p>
+ {Object.entries(desk.servers||{}).map(([id,name])=><label className="grid gap-2 sm:grid-cols-2 items-center" key={id}>{name} · {id}<input className="input" aria-label={name+' Zello login'} placeholder="Zello username" value={rows[id]||''} onChange={e=>set({...rows,[id]:e.target.value})}/></label>)}
+ <button className="btn btn-go" disabled={busy} onClick={async()=>{lock(true);try{set(await api.put<Record<string,string>>('/admin/central/civil',rows));toast.success('Civil radios saved')}catch(e){toast.error(errText(e))}finally{lock(false)}}}>Save civil radios</button>
+ </section>
 }

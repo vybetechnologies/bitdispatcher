@@ -95,6 +95,7 @@ func (s *Server) centralRoutes() {
 	}
 	s.mux.HandleFunc("GET /api/central/hold.wav", centralHold)
 	d.operationRoutes(s)
+	d.civilRadioRoutes(s)
 	slog.Info("Central duty roster loaded", "eligible", len(s.centralDutyUnits()))
 	file := filepath.Join(s.DataDir, "central.json")
 	if b, err := os.ReadFile(file); err == nil {
@@ -119,7 +120,7 @@ func (s *Server) centralRoutes() {
 		if len(fallback) >= 4 {
 			suffix = fallback[len(fallback)-4:]
 		}
-		writeJSON(w, 200, map[string]any{"dutyUnits": s.centralDutyUnits(), "patrolUnits": s.centralPatrolUnits(), "config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
+		writeJSON(w, 200, map[string]any{"servers": s.processAccounts(), "civilRadios": d.ops.CivilRadios, "dutyUnits": s.centralDutyUnits(), "patrolUnits": s.centralPatrolUnits(), "config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
 	})
 	s.handle("PUT /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, a cad.Actor) {
 		var c centralConfig
@@ -139,7 +140,7 @@ func (s *Server) centralRoutes() {
 		used := map[string]bool{}
 		if c.Mode != "off" {
 			for z, name := range c.Accounts {
-				if strings.TrimSpace(z) == "" || name == "" || used[name] || s.Auth.MDTUnitFor(name) == "" {
+				if d.civilOwner(z) != "" || strings.TrimSpace(z) == "" || name == "" || used[name] || s.Auth.MDTUnitFor(name) == "" {
 					fail(w, 400, "Each radio must map to a distinct CAD user with a bound unit.")
 					return
 				}
@@ -278,6 +279,10 @@ func (s *Server) centralRoutes() {
 			fail(w, 400, "Invalid transmission")
 			return
 		}
+		if civil := d.civilOwner(x.Sender); civil != "" {
+			d.civilRadio(s, w, r, civil, x.Sender, x.ID, x.Code, x.Query, x.Direct)
+			return
+		}
 		unit := s.Auth.MDTUnitFor(d.config.Accounts[x.Sender])
 		if x.Sender == "" || unit == "" {
 			fail(w, 403, "Unmapped radio")
@@ -367,7 +372,8 @@ func (s *Server) centralRoutes() {
 				})
 			}
 		}
-		writeJSON(w, 200, map[string]any{"messages": messages, "mode": d.config.Mode})
+		civil := d.civilAnnouncements(s, &messages)
+		writeJSON(w, 200, map[string]any{"messages": messages, "mode": d.config.Mode, "civil": civil})
 	}))
 }
 

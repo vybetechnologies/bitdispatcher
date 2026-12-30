@@ -25,7 +25,7 @@ func TestCivilWorkspace(t *testing.T) {
 	}
 	one := login(t, ts, "server1", pass)
 	two := login(t, ts, "server2", pass)
-	for _, path := range []string{"/api/state", "/api/papers", "/api/civil/manage", "/api/admin/users", "/api/auth/modules", "/api/citations"} {
+	for _, path := range []string{"/api/civil/dispatch", "/api/state", "/api/papers", "/api/civil/manage", "/api/admin/users", "/api/auth/modules", "/api/citations"} {
 		if code, _ := one.do("GET", path, nil, true); code != 403 {
 			t.Fatal(path, code)
 		}
@@ -38,6 +38,9 @@ func TestCivilWorkspace(t *testing.T) {
 		t.Fatal(code, string(b))
 	}
 	if code, b := two.do("GET", jobs, nil, true); code != 200 || strings.Contains(string(b), "Test Subject") {
+		t.Fatal(code, string(b))
+	}
+	if code, b := admin.do("GET", "/api/civil/dispatch", nil, true); code != 200 || !strings.Contains(string(b), "CS-00001") || strings.Contains(string(b), "Test Subject") {
 		t.Fatal(code, string(b))
 	}
 	act := cad.CivilAction{Kind: "Accept", Key: "accept01", Job: "CS-00001", Revision: 1}

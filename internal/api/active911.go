@@ -51,7 +51,18 @@ func activePage(st *cad.State, n cad.Notice, now time.Time) paging.Page {
 				p.Lat, p.Lon = &lat, &lon
 			}
 		}
+	case cad.EvCivilAlert:
+		p.Subject = "LAS Civil Service safety alert"
+		p.Incident = fmt.Sprintf("CS-ALERT-%d", n.Seq)
+		p.Priority = 1
+		p.Text = "Open Civil dispatch immediately. Verify the server's location and safety."
 	case cad.EvCivil:
+		if n.CivilIntake != "" {
+			p.Subject = "LAS Civil job awaiting assignment"
+			p.Incident = clean(n.CivilIntake)
+			p.Text = "Open Civil dispatch to assign the job."
+			return p
+		}
 		if n.CivilAssignment == "" {
 			return paging.Page{}
 		}
@@ -120,11 +131,11 @@ func (s *Server) activeAlert(ctx context.Context, to string) func(cad.Notice) {
 	go deliver(normal)
 	slog.Info("LAS Active911 targeted paging enabled", "personal_routes", len(routes.people), "management", routes.management != "")
 	return func(n cad.Notice) {
-		if n.Type != cad.EvIncDispatch && n.Type != cad.EvEmergency && n.CivilAssignment == "" {
+		if n.Type != cad.EvIncDispatch && n.Type != cad.EvEmergency && n.Type != cad.EvCivilAlert && n.CivilAssignment == "" && n.CivilIntake == "" {
 			return
 		}
 		q := normal
-		if n.Type == cad.EvEmergency {
+		if n.Type == cad.EvEmergency || n.Type == cad.EvCivilAlert {
 			q = urgent
 		}
 		select {
@@ -163,7 +174,7 @@ func readActiveRoutes(raw, management string) activeRoutes {
 }
 func (r activeRoutes) targets(n cad.Notice, users []auth.Public, st *cad.State) map[string]string {
 	out := map[string]string{}
-	if n.Type == cad.EvEmergency {
+	if n.Type == cad.EvEmergency || n.Type == cad.EvCivilAlert || n.CivilIntake != "" {
 		if r.management != "" {
 			out[r.management] = ""
 		}

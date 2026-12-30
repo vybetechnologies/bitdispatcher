@@ -55,6 +55,7 @@ func problem(field, format string, a ...any) error {
 
 // Notice tells subscribers the state changed.
 type Notice struct {
+	CivilIntake     string `json:"-"`
 	CivilAssignment string `json:"-"`
 	DispatchUnits   string `json:"-"`
 	CivilUser       string `json:"-"`
@@ -222,6 +223,9 @@ func (e *Engine) write(a Actor, typ string, r refs, data any) (ledger.Event, err
 	}
 	n := Notice{Seq: ev.Seq, Type: typ, Inc: r.Incident, Unit: r.Unit, Call: r.Call, Actor: a.User}
 	if x, ok := data.(CivilAction); ok {
+		if x.Kind == "Intake" {
+			n.CivilIntake = x.Job
+		}
 		n.CivilUser = x.User
 		n.CivilAssignment = civilAssignment
 	}

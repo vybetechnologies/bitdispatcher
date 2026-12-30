@@ -143,7 +143,7 @@ function Staff({ b, manager, send }: { b: Board; manager: boolean; send: Send })
 
 export default function Civil({ manager = false }: { manager?: boolean }) {
   const [b, setBoard] = useState<Board>()
-  const [id, select] = useState('')
+  const [id, select] = useState(() => manager ? new URLSearchParams(location.hash.split('?')[1]).get('job') || '' : '')
   const [editing, edit] = useState(false)
   const [tab, setTab] = useState('Jobs')
   const [sort, order] = useState('Deadline')

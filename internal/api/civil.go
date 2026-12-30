@@ -70,6 +70,26 @@ func (s *Server) civilRoutes() {
 		}
 		manager := r.URL.Path == "/api/civil/manage"
 		if manager {
+			if x.Kind == "Dispatch" {
+				var details *cad.CivilJob
+				s.Eng.Read(func(st *cad.State) {
+					j := st.Civil.Jobs[x.Job]
+					if j != nil && j.Revision == x.Revision && (j.Status == "Unassigned" || j.Status == "Declined") {
+						if sh := st.Civil.Staff[x.User]; sh != nil && sh.Alert != "" {
+							return
+						}
+						v := *j
+						v.Assigned = x.User
+						v.History = nil
+						details = &v
+					}
+				})
+				if details == nil {
+					fail(w, 409, "Refresh the queue and verify server safety")
+					return
+				}
+				x = cad.CivilAction{Kind: "Assign", User: x.User, Key: x.Key, Job: x.Job, Revision: x.Revision, Details: details}
+			}
 			if x.Kind != "Assign" && x.Kind != "Message" && !(auth.AtLeast(se.Role, auth.Supervisor) && (x.Kind == "Resolve" || x.Kind == "Certification" || x.Kind == "Milestone")) {
 				fail(w, 403, "unavailable")
 				return
@@ -135,6 +155,7 @@ func (s *Server) civilRoutes() {
 		}
 	})
 	s.civilDocumentRoutes()
+	s.handle("GET /api/civil/dispatch", auth.Dispatcher, s.civilDispatch)
 	s.handle("GET /api/civil/manage", auth.Dispatcher, list)
 	s.handle("POST /api/civil/manage", auth.Dispatcher, action)
 	s.handle("GET /api/civil/jobs", auth.Process, list)
@@ -161,12 +182,23 @@ func (s *Server) civilSearch(w http.ResponseWriter, r *http.Request, se *auth.Se
 	if !readJSON(w, r, &b) {
 		return
 	}
-	q := lookupName(b.Name)
-	if len([]rune(strings.ReplaceAll(q, " ", ""))) < 3 || len(q) > 120 || b.Purpose != "Civil service of process" {
+	if b.Purpose != "Civil service of process" || len([]rune(strings.ReplaceAll(lookupName(b.Name), " ", ""))) < 3 || len(lookupName(b.Name)) > 120 {
 		fail(w, 400, "enter a name and confirm civil service purpose")
 		return
 	}
-	id := r.PathValue("id")
+	hits, message, err := s.civilPeople(r, a, se.Username, r.PathValue("id"), b.Name, b.DOB, b.Purpose)
+	if err != "" {
+		fail(w, 403, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"items": hits, "message": message})
+}
+func (s *Server) civilPeople(r *http.Request, a cad.Actor, user, id, name, dob, purpose string) ([]map[string]any, string, string) {
+	q := lookupName(name)
+	if len([]rune(strings.ReplaceAll(q, " ", ""))) < 3 || len(q) > 120 || purpose != "Civil service of process" {
+		return nil, "", "enter a name and confirm civil service purpose"
+	}
 	agency := firstNonEmpty(a.Agency, "LAS")
 	allowed := false
 	hits := []map[string]any{}
@@ -175,12 +207,12 @@ func (s *Server) civilSearch(w http.ResponseWriter, r *http.Request, se *auth.Se
 		return !v.Restricted && !v.Archived && (v.Agency == "" || strings.EqualFold(v.Agency, agency))
 	}
 	lookup := func(st *cad.State) {
-		allowed = st.Civil.Jobs[id].ActiveFor(se.Username)
+		allowed = st.Civil.Jobs[id].ActiveFor(user)
 		if !allowed {
 			return
 		}
 		for _, rec := range st.LASRecords {
-			if rec.Kind != "person" || !eligible(rec) || b.DOB != "" && b.DOB != rec.DOB {
+			if rec.Kind != "person" || !eligible(rec) || dob != "" && dob != rec.DOB {
 				continue
 			}
 			p := cad.LASRecordPerson(rec)
@@ -247,25 +279,25 @@ func (s *Server) civilSearch(w http.ResponseWriter, r *http.Request, se *auth.Se
 	}
 	s.Eng.Read(lookup)
 	if !allowed {
-		fail(w, 403, "an accepted job is required")
-		return
+		return nil, "", "an accepted job is required"
 	}
-	if err := s.Eng.Record(a, cad.EvRecordsViewed, map[string]any{"what": "civil person search", "job": id, "purpose": b.Purpose, "local": len(hits)}); err != nil {
-		writeErr(w, err)
-		return
+	if err := s.Eng.Record(a, cad.EvRecordsViewed, map[string]any{"what": "civil person search", "job": id, "purpose": purpose, "local": len(hits)}); err != nil {
+		return nil, "", "Cannot log search"
 	}
 	message := ""
 	if len(hits) == 0 && !enformionConfigured() {
 		message = "No eligible local matches. Enformion is not configured."
 	}
 	if len(hits) == 0 && enformionConfigured() {
-		_, message = s.enformionFallback(r.Context(), a, b.Name, b.DOB, agency)
+		_, message = s.enformionFallback(r.Context(), a, name, dob, agency)
 		s.Eng.Read(lookup)
 		if !allowed {
-			fail(w, 403, "job no longer assigned")
-			return
+			return nil, "", "job no longer assigned"
 		}
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"items": hits, "message": message})
+	s.Eng.Read(func(st *cad.State) { allowed = st.Civil.Jobs[id].ActiveFor(user) })
+	if !allowed {
+		return nil, "", "job no longer assigned"
+	}
+	return hits, message, ""
 }

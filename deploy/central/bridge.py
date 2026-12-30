@@ -433,6 +433,7 @@ class Bridge:
         self.streams={}
         self.sent={}
         self.panic_queue=asyncio.Queue()
+        self.civil=set()
         self.online=asyncio.Event()
         self.output=asyncio.Lock()
         self.queue=asyncio.PriorityQueue(64)
@@ -534,6 +535,10 @@ class Bridge:
                 self.text_seen[key]=time.monotonic()
                 self.panic(sender,direct,time.time(),urgent)
                 return
+            if sender in self.civil and text.lower().removeprefix('central ') in ('backup','request backup') and not self.queue.full():
+                self.text_seen[key]=time.monotonic()
+                self.queue.put_nowait((0,time.time(),uuid.uuid4().hex,direct,{},'',sender,'10-55',''))
+                return
             req=self.followup(sender,direct,text,1) if text and len(text)<=200 else None
             if not text or len(text)>200 or (not req and not direct and not re.match(r'^central\b',text,re.I)):return
             req=req or record_request(text if text.lower().startswith('central') else 'central '+text,1)
@@ -558,7 +563,7 @@ class Bridge:
                 self.streams[sid]=(m['username'],time.time(),True)
             if sid in self.streams and self.mode in ('shadow','live'):
                 logging.info('Inbound audio stream')
-                if (m.get('codec')=='opus' and self.streams[sid][0] in ('admin','dylan.sebesta')
+                if (m.get('codec')=='opus' and (self.streams[sid][0] in ('admin','dylan.sebesta') or self.streams[sid][0] in self.civil)
                         and len(self.audio)<4):
                     self.audio[sid]=[]
         if cmd=='on_stream_stop' and sid in self.streams and self.mode in ('shadow','live'):
@@ -686,6 +691,10 @@ class Bridge:
         if self.mode=='live' and panic_code(raw) and (sid,ts) not in self.conflicts and (score>=.70 or (raw=='central may day' and score>=.60 and confidence>=.95)) and confidence>=.75 and panic_code(raw)==panic_code(words):
             self.streams.pop(sid,None)
             self.panic(sender,direct,ts,panic_code(raw))
+            return
+        if self.mode=='live' and sender in self.civil and raw.removeprefix('central ') in ('backup','request backup','requesting backup','i need backup','send backup') and score>=.8 and (sid,ts) not in self.conflicts and not self.queue.full():
+            self.streams.pop(sid,None)
+            self.queue.put_nowait((0,ts,uuid.uuid4().hex,direct,{},'',sender,'10-55',''))
             return
         if record and self.mode=='live' and not self.queue.full():
             self.streams.pop(sid,None)
@@ -911,6 +920,7 @@ class Bridge:
                     self.clarify.clear()
                     while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
+                self.civil=set(result.get('civil',[]))
                 for row in result['messages']:
                     if self.mode!='live' or row['id'] in self.sent:continue
                     broadcast=row['id'].startswith('priority-one-welfare-') and row['to']=='channel'

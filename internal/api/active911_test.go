@@ -64,6 +64,16 @@ func TestActive911Routes(t *testing.T) {
 	if len(r.targets(n, users, st)) != 0 {
 		t.Fatal("stale assignment")
 	}
+	for _, n := range []cad.Notice{{Type: cad.EvCivilAlert, CivilUser: "private"}, {Type: cad.EvCivil, CivilIntake: "CS-2"}} {
+		target := r.targets(n, users, st)
+		if _, ok := target["ZZ"]; !ok || len(target) != 1 {
+			t.Fatal("management only", target)
+		}
+		p := activePage(st, n, time.Now())
+		if p.Subject == "" || strings.Contains(paging.Active911Message(p), "private") {
+			t.Fatal("civil page")
+		}
+	}
 	got = r.targets(cad.Notice{Type: cad.EvEmergency}, users, st)
 	if _, ok := got["ZZ"]; !ok || len(got) != 1 {
 		t.Fatal(got)

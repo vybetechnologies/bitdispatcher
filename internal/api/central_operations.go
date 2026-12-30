@@ -25,10 +25,11 @@ type returnCall struct {
 	Used    bool
 }
 type centralOps struct {
-	Rounds   map[string]welfareRound
-	Rules    map[string]checkRule
-	Requests map[string]returnCall
-	Last     map[string]time.Time
+	CivilRadios map[string]string
+	Rounds      map[string]welfareRound
+	Rules       map[string]checkRule
+	Requests    map[string]returnCall
+	Last        map[string]time.Time
 }
 
 const opsFile = "central-operations.json"
