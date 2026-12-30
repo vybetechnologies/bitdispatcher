@@ -314,12 +314,14 @@ function Operations({units}:{units:Record<string,string>}) {
  const [rules,setRules]=useState<Record<string,Rule>>({})
  const [callbacks,list]=useState<string[]>([])
  const [ready,enable]=useState(false)
+ const [dirty,markDirty]=useState(false)
+ const [failure,setFailure]=useState('')
  const [loaded,done]=useState(false)
  async function refresh(){
  try{
  const v=await api.get<{Rules:Record<string,Rule>;Callbacks:string[];Ready:boolean}>(opsPath)
- setRules(v.Rules);list(v.Callbacks);enable(v.Ready);done(true)
- }catch(e){toast.error(errText(e))}
+ setFailure('');markDirty(false);setRules(v.Rules);list(v.Callbacks);enable(v.Ready);done(true)
+ }catch(e){setFailure(errText(e));toast.error(errText(e))}
  }
  useEffect(()=>{void refresh()},[])
  async function call(Unit:string,Callback:string){
@@ -328,24 +330,31 @@ function Operations({units}:{units:Record<string,string>}) {
  catch(e){toast.error(errText(e))}
  }
  return <div style={{display:'grid',gap:12}}>
- <h3>Status checks and calls</h3>
+ <h3 className="font-semibold text-base">Status checks and calls</h3>
+ {failure && <p role="alert" className="text-amber-300">Could not load duty phones. {failure}</p>}
+ {!loaded && !failure && <p>Loading duty phones…</p>}
+ {loaded && !Object.keys(units).length && <p role="alert">No eligible officers. Assign a patrol unit and field duty to an active user in User Management, then refresh status.</p>}
  <p>Enter minutes between radio checks. Zero disables a schedule. Temporary checks override regular checks until the local time shown. Central alerts management after 90 seconds without an update. Save before calling.</p>
  {loaded && Object.entries(units).map(([unit,User])=>{
  const r:Rule=rules[unit]?.User===User?rules[unit]:{User,Every:0,Temporary:0,Until:'',Phone:''}
- const change=(v:Partial<Rule>)=>setRules({...rules,[unit]:{...r,...v}})
+ const change=(v:Partial<Rule>)=>{markDirty(true);setRules({...rules,[unit]:{...r,...v}})}
  const date=new Date(r.Until)
- return <fieldset key={unit} style={{display:'flex',flexWrap:'wrap',gap:12,alignItems:'center'}}>
- <legend>{unit} · {User}</legend>
- {(['Every','Temporary'] as const).map(k=><label key={k}>{k==='Every'?'Regular':'Temporary'} <input style={{width:84}} type="number" min="0" max="1440" value={r[k]} onChange={e=>change({[k]:Number(e.target.value)})}/></label>)}
- <label>Until <input type="datetime-local" value={r.Until?new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,16):''} onChange={e=>change({Until:e.target.value?new Date(e.target.value).toISOString():''})}/></label>
- <label>Verified duty phone <input type="tel" value={r.Phone} onChange={e=>change({Phone:e.target.value})}/></label>
- <button disabled={!ready||!r.Phone} onClick={()=>call(unit,'')}>Call on duty</button>
+ return <fieldset key={unit} className="min-w-0 rounded-lg border border-slate-500 p-4">
+ <legend className="px-2 font-semibold">{unit} · {User}</legend>
+ <div className="flex flex-wrap items-end gap-3">
+ <label className="grid gap-1">Verified duty phone
+ <input className="input w-full" type="tel" autoComplete="off" placeholder="Enter phone number" value={r.Phone} onChange={e=>change({Phone:e.target.value})}/></label>
+ {(['Every','Temporary'] as const).map(k=><label className="grid gap-1" key={k}>{k==='Every'?'Regular':'Temporary'} (min)
+ <input className="input" style={{width:110}} type="number" min="0" max="1440" value={r[k]} onChange={e=>change({[k]:Number(e.target.value)})}/></label>)}
+ <label className="grid gap-1">Until <input className="input" type="datetime-local" value={r.Until?new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,16):''} onChange={e=>change({Until:e.target.value?new Date(e.target.value).toISOString():''})}/></label>
+ <button type="button" className="btn" disabled={!ready||!r.Phone||dirty} onClick={()=>call(unit,'')}>Call on duty</button>
+ </div>
  </fieldset>})}
- <div><button disabled={!loaded} onClick={async()=>{try{await api.put(opsPath,rules);toast.success('Schedules saved');await refresh()}catch(e){toast.error(errText(e))}}}>Save schedules and phones</button></div>
+ <div><button type="button" className="btn btn-go" disabled={!loaded||!dirty} onClick={async()=>{try{await api.put(opsPath,rules);toast.success('Duty phones and schedules saved');await refresh()}catch(e){toast.error(errText(e))}}}>Save schedules and phones</button></div>
  <h3>Requested callbacks</h3>
- <div><button onClick={refresh}>Reload saved settings and requests</button></div>
+ <div><button className="btn" type="button" onClick={refresh}>Reload saved settings and requests</button></div>
  {!ready && <p>Outbound calling unavailable</p>}
  {callbacks.length===0 && <p>No pending callbacks</p>}
- {callbacks.map(id=><button key={id} disabled={!ready} onClick={()=>call('',id)}>Return requested call · {id}</button>)}
+ {callbacks.map(id=><button className="btn" type="button" key={id} disabled={!ready} onClick={()=>call('',id)}>Return requested call · {id}</button>)}
  </div>
 }
