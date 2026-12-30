@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/biodream-llc/bitdispatcher/internal/auth"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 	"io"
-	"maps"
 	"math/big"
 	"net/http"
 	"net/mail"
@@ -463,57 +461,4 @@ func (b *intakeStore) settle(s *Server, p squarePayment) error {
 		return b.save(&o)
 	}
 	return nil
-}
-func (s *Server) processNotices(stop <-chan struct{}) {
-	b := &s.intake
-	tick := time.NewTicker(20 * time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-tick.C:
-		}
-		if s.mailer == nil || s.Auth == nil {
-			continue
-		}
-		for _, u := range s.Auth.List() {
-			if !u.Notify || u.Disabled || u.Demo || u.Email == "" || !auth.AtLeast(u.Role, auth.Supervisor) {
-				continue
-			}
-			b.Lock()
-			var pending []civilOrder
-			for _, o := range b.rows {
-				if o.Job != "" && !o.Sent[u.Email] {
-					pending = append(pending, *o)
-				}
-			}
-			b.Unlock()
-			for _, o := range pending {
-				assigned := true
-				s.Eng.Read(func(st *cad.State) {
-					if j := st.Civil.Jobs[o.Job]; j != nil {
-						assigned = j.Assigned != ""
-					}
-				})
-				if !assigned {
-					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-					err := s.mailer.sendOnce(ctx, u.Email, "Paid process service ready for assignment · "+o.Job, "Assign "+o.Job+" in Civil Service. "+o.Data.Priority+" service. Serve by "+o.Data.Deadline+".\nhttps://cad.lakesareasecurity.com/", "", "", fmt.Sprintf("civil-%s-%x", o.ID, sha256.Sum256([]byte(u.Email))))
-					cancel()
-					if err != nil {
-						continue
-					}
-				}
-				b.Lock()
-				updated := *b.rows[o.ID]
-				updated.Sent = maps.Clone(updated.Sent)
-				if updated.Sent == nil {
-					updated.Sent = map[string]bool{}
-				}
-				updated.Sent[u.Email] = true
-				b.save(&updated)
-				b.Unlock()
-			}
-		}
-	}
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/biodream-llc/bitdispatcher/internal/auth"
 	"github.com/biodream-llc/bitdispatcher/internal/cad"
 )
 
@@ -77,14 +76,6 @@ func (s *Server) accountNotice(name, subject string) {
 	}
 }
 
-var operationsMail = map[string]string{
-	cad.EvCivilAlert: "Civil service safety alert — open Civil Service immediately",
-	cad.EvIncCreated: "New call for service", cad.EvIncDispatch: "Unit dispatched", cad.EvIncClosed: "Incident closed",
-	cad.EvEmergency: "Unit emergency", cad.EvEmergencyAck: "Unit emergency acknowledged",
-	cad.EvBOLOSaved: "BOLO issued or updated", cad.EvBOLOCancelled: "BOLO cancelled",
-	cad.EvReportStatus: "Report status changed", cad.EvReportCertified: "Report certified",
-}
-
 func (s *Server) emailRoutes() {
 	if s.isTraining {
 		return
@@ -95,32 +86,24 @@ func (s *Server) emailRoutes() {
 		m := &lasMailer{key: key, from: from, client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, queue: make(chan lasMail, 128), stop: cancel}
 		s.mailer = m
 		active := s.activeAlert(ctx, os.Getenv("LAS_ACTIVE911_TO"))
-		events := s.Eng.Subscribe()
-		go func() {
-			defer s.Eng.Unsubscribe(events)
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case n := <-events:
-					if active != nil {
+		// Operational events go exclusively to the ActiveAlert gateway.
+		if active != nil {
+			events := s.Eng.Subscribe()
+			go func() {
+				defer s.Eng.Unsubscribe(events)
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case n, ok := <-events:
+						if !ok {
+							return
+						}
 						active(n)
 					}
-					subject := operationsMail[n.Type]
-					if n.CitationChange != "" {
-						subject = n.CitationChange
-					}
-					if subject == "" {
-						continue
-					}
-					for _, u := range s.Auth.List() {
-						if u.Notify && !u.Disabled && !u.Demo && u.Email != "" && auth.AtLeast(u.Role, auth.Supervisor) {
-							m.enqueue(u.Email, subject, subject+".\n\nReview in CAD: https://cad.lakesareasecurity.com")
-						}
-					}
 				}
-			}
-		}()
+			}()
+		}
 		go func() {
 			for {
 				select {

@@ -377,16 +377,8 @@ type centralCall struct {
 	CallbackRequested, Confirmed, Safe                bool
 }
 
-func centralNotice(s *Server, subject string) {
+func centralNotice(_ *Server, subject string) {
 	slog.Warn("Central handoff", "event", subject)
-	if s.mailer == nil {
-		return
-	}
-	for _, u := range s.Auth.List() {
-		if !u.Disabled && !u.Demo && u.Notify && u.Email != "" && auth.AtLeast(u.Role, auth.Supervisor) {
-			s.mailer.enqueue(u.Email, subject, "Central needs dispatcher review. Open https://cad.lakesareasecurity.com")
-		}
-	}
 }
 func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 	urgent := !x.Safe || x.Kind == "emergency" || dangerWords.MatchString(x.Summary)
@@ -454,25 +446,6 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 		if !d.seen["call-"+id] {
 			d.seen["call-"+id] = true
 			centralNotice(s, label+" "+number)
-			if x.Kind == "officer" && s.mailer != nil && strings.TrimSpace(x.Recipient) != "" {
-				target := strings.TrimSpace(x.Recipient)
-				var matches []string
-				for _, u := range s.Auth.List() {
-					if u.Disabled || u.Demo || u.MDTUnit == "" || !slices.Contains(u.Duties, auth.DutyField) {
-						continue
-					}
-					if strings.EqualFold(target, u.MDTUnit) || strings.EqualFold(target, u.Name) {
-						if u.Notify && u.Email != "" {
-							matches = append(matches, u.Email)
-						} else {
-							matches = append(matches, "")
-						}
-					}
-				}
-				if len(matches) == 1 && matches[0] != "" {
-					s.mailer.enqueue(matches[0], "Central message "+number, "Review the request in LAS CAD at https://cad.lakesareasecurity.com")
-				}
-			}
 		}
 		return "Message logged. Today's message reference is " + number + ". This is not a prior report number. No officer was dispatched. Do not promise delivery or callback timing."
 	}

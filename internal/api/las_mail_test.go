@@ -24,6 +24,9 @@ func TestLASMailDelivery(t *testing.T) {
 	ts, s, _ := newServer(t)
 	t.Setenv("LAS_RESEND_API_KEY", "fixture")
 	t.Setenv("LAS_MAIL_FROM", "cad@example.invalid")
+	t.Setenv("LAS_ACTIVE911_TO", "fixture@alert.active911.com")
+	t.Setenv("LAS_ACTIVE911_MANAGEMENT", "ZZ")
+	t.Setenv("LAS_ACTIVE911_USERS", "")
 	s.LAS = true
 	s.emailRoutes()
 	ch := make(mailCapture, 8)
@@ -73,7 +76,20 @@ func TestLASMailDelivery(t *testing.T) {
 	if _, err := s.Eng.CreateIncident(cad.SystemActor, cad.NewIncident{Type: "PATROL", Location: &ng911.Location{Address: "PRIVATE STREET", Lat: ptr(46.87), Lon: ptr(-96.8)}, Narrative: "PRIVATE NARRATIVE"}); err != nil {
 		t.Fatal(err)
 	}
-	if msg := receive(); strings.Contains(msg, "PRIVATE") || !strings.Contains(msg, "New call for service") {
-		t.Fatal("unsafe dispatch notification")
+	centralNotice(s, "Unacknowledged dispatch")
+	if _, err := s.Eng.RaiseEmergency(cad.RadioActor, cad.Emergency{Unit: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-ch:
+		if !strings.Contains(msg, "ZZfixture@alert.active911.com") || strings.Contains(msg, addr) {
+			t.Fatal("expected ActiveAlert gateway only")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing ActiveAlert page")
+	}
+	s.accountNotice("admin", "New CAD sign-in")
+	if !strings.Contains(receive(), "New CAD sign-in") {
+		t.Fatal("operational email reached individual user")
 	}
 }

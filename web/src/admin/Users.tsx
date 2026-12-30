@@ -115,8 +115,8 @@ export default function Users() {
         >
           <div className="space-y-3">
             <Field label="Username" htmlFor="un"><input id="un" className="input font-mono" disabled={!d.isNew} value={d.username} onChange={(e) => setD({ ...d, username: e.target.value })} /></Field>
-            <Field label="Recovery and notification email" htmlFor="las-email"><input className="input" id="las-email" type="email" autoComplete="off" value={d.email} onChange={e=>setD({...d,email:e.target.value})}/></Field>
-            <label className="flex gap-2 text-sm"><input type="checkbox" checked={d.notify} onChange={e=>setD({...d,notify:e.target.checked})}/> Email dispatch, BOLO, emergency, report and citation updates (supervisors and administrators)</label>
+            <Field label="Account and recovery email" htmlFor="las-email"><input className="input" id="las-email" type="email" autoComplete="off" value={d.email} onChange={e=>setD({...d,email:e.target.value})}/></Field>
+            <p className="text-xs text-slate-400">For account and security notices only. Operational pages use ActiveAlert.</p>
             <Field label="Name" htmlFor="nm"><input id="nm" className="input" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
             <fieldset>
               <legend className="label">Duties (qualifications)</legend><label className="label">Role preset<select aria-label="Role preset" className="input mb-2" value="" onChange={e => { const preset = SECURITY_ROLE_PRESETS.find(([name]) => name === e.target.value); if (preset) setD({ ...d, duties: d.username === me?.username ? [...new Set([...preset[1], 'admin'])] : [...preset[1]] }) }}><option value="">Choose a role preset</option>{SECURITY_ROLE_PRESETS.filter(([,ds])=>d.username!==me?.username||!ds.includes("process")).map(([name]) => <option key={name}>{name}</option>)}</select></label>
