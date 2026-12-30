@@ -25,6 +25,7 @@ type returnCall struct {
 	Used    bool
 }
 type centralOps struct {
+	Rounds   map[string]welfareRound
 	Rules    map[string]checkRule
 	Requests map[string]returnCall
 	Last     map[string]time.Time
@@ -82,25 +83,6 @@ func (r checkRule) due(now, checked, status time.Time) time.Time {
 		checked = r.Changed
 	}
 	return checked.Add(time.Duration(interval) * time.Minute)
-}
-func (d *centralDesk) welfare(s *Server, m []map[string]string, id, sender, user string, checked, status time.Time) []map[string]string {
-	r := d.ops.Rules[id]
-	if r.User != user {
-		return m
-	}
-	due := r.due(time.Now(), checked, status)
-	if due.IsZero() || time.Now().Before(due) {
-		return m
-	}
-	key := "welfare-" + id + "-" + due.UTC().Format("20060102150405")
-	if time.Since(due) < 90*time.Second {
-		return append(m, map[string]string{"id": key, "to": sender, "text": centralSpell(id) + ", Central. Status check. Are you okay?"})
-	}
-	if !d.seen[key] {
-		d.seen[key] = true
-		go centralNotice(s, "Overdue status check "+id)
-	}
-	return m
 }
 func (d *centralDesk) operationRoutes(s *Server) {
 	o := &d.ops

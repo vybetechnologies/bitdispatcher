@@ -335,7 +335,7 @@ function Operations({units}:{units:Record<string,string>}) {
  {failure && <p role="alert" className="text-amber-300">Could not load duty phones. {failure}</p>}
  {!loaded && !failure && <p>Loading duty phones…</p>}
  {loaded && !Object.keys(units).length && <p role="alert">No eligible officers. Assign an MDT unit and field duty to an active user in User Management, then refresh status.</p>}
- <p>Enter minutes between radio checks. Zero disables a schedule. Temporary checks override regular checks until the local time shown. Central alerts management after 90 seconds without an update. Save before calling.</p>
+ <p>Enter minutes between radio checks. Zero disables a schedule. Temporary checks override regular checks until the local time shown. Central asks three times, one minute apart. One minute after the third unanswered check, Central raises a panic, dispatches available security units including supervisors and announces Priority One on LAS Dispatch. Save before calling.</p>
  {loaded && Object.entries(units).map(([unit,User])=>{
  const r:Rule=rules[unit]?.User===User?rules[unit]:{User,Every:0,Temporary:0,Until:'',Phone:''}
  const change=(v:Partial<Rule>)=>{markDirty(true);setRules({...rules,[unit]:{...r,...v}})}

@@ -107,6 +107,11 @@ func (s *Server) centralRoutes() {
 	fallback := os.Getenv("LAS_CENTRAL_TRANSFER")
 	ready := len(phone) >= 32 && len(radio) >= 32 && phone != radio && regexp.MustCompile("^\\+1[0-9]{10}$").MatchString(fallback)
 	d.recordRoute(s)
+	for id, w := range d.ops.Rounds {
+		if w.Sent == 3 && w.Next.After(time.Now()) {
+			d.scheduleEscalation(s, id, w)
+		}
+	}
 	s.handle("GET /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, _ cad.Actor) {
 		d.Lock()
 		defer d.Unlock()
@@ -306,7 +311,7 @@ func (s *Server) centralRoutes() {
 		writeJSON(w, 200, map[string]any{"reply": msg, "live": d.config.Mode == "live"})
 	}))
 	s.mux.HandleFunc("POST /api/central/poll", protect(radio, func(w http.ResponseWriter, r *http.Request) {
-		var x struct{ Channel string }
+		var x struct{ Channel, Delivered string }
 		if !readJSON(w, r, &x) {
 			return
 		}
@@ -324,7 +329,9 @@ func (s *Server) centralRoutes() {
 					radios[sender] = id
 				}
 			}
+			checks := d.welfare(s, radios, x.Delivered, time.Now())
 			s.Eng.Read(func(st *cad.State) { messages = append(messages, centralPanicPages(st, radios, time.Now())...) })
+			messages = append(messages, checks...)
 			for sender, name := range d.config.Accounts {
 				id := s.Auth.MDTUnitFor(name)
 				if id == "" {
@@ -332,9 +339,6 @@ func (s *Server) centralRoutes() {
 				}
 				s.Eng.Read(func(st *cad.State) {
 					u := st.Units[id]
-					if u != nil && u.Status != cad.OutOfService && u.Emergency == "" {
-						messages = d.welfare(s, messages, id, sender, name, u.Checked, u.StatusAt)
-					}
 					if u == nil || u.Emergency != "" || u.Status != cad.Dispatched {
 						return
 					}

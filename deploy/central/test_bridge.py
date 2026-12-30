@@ -400,6 +400,11 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(struct.unpack('<HBB',base64.b64decode(events[0]['codec_header'])),(16000,1,20))
         self.assertEqual(events[1],struct.pack('!BII',1,101,0)+b'frame')
         self.assertEqual(events[2]['command'],'stop_stream')
+        with patch('bridge.voice',return_value=[b'frame']):
+            await b.speak('channel','Priority one',broadcast=True)
+        self.assertNotIn('for',events[3])
+        self.assertNotIn('username',events[3])
+        self.assertEqual(events[3]['channel'],'Test')
     @unittest.skipUnless(os.getenv('CENTRAL_AUDIO_TEST'),'Requires Linux speech runtime')
     def test_audio(self):
         from listen import recognize

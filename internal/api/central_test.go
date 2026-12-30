@@ -290,3 +290,49 @@ func TestCentralHold(t *testing.T) {
 		t.Fatal("hold audio")
 	}
 }
+
+func TestCentralWelfareSequence(t *testing.T) {
+	_, s, _ := newServer(t)
+	s.DataDir = t.TempDir()
+	if err := s.Auth.Save("field1", "Field", auth.Field, auth.GeneratePassword(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: "SEC1", Type: "patrol", Agency: "LAS"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Auth.SetMDTUnit("field1", "SEC1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Eng.CentralRadio("on", "SEC1", "10-08", ""); err != nil {
+		t.Fatal(err)
+	}
+	d := centralDesk{seen: map[string]bool{}, config: centralConfig{Mode: "live", Accounts: map[string]string{"radio1": "field1"}}, ops: centralOps{Rules: map[string]checkRule{"SEC1": {User: "field1", Every: 1}}}}
+	radios := map[string]string{"radio1": "SEC1"}
+	now := time.Now().Add(time.Minute * 2)
+	for i := 0; i < 3; i++ {
+		rows := d.welfare(s, radios, "", now)
+		if len(rows) != 1 || rows[0]["to"] != "radio1" {
+			t.Fatal(i, rows)
+		}
+		if len(d.welfare(s, radios, rows[0]["id"], now)) != 0 {
+			t.Fatal("duplicate check")
+		}
+		now = now.Add(time.Minute)
+		if len(d.welfare(s, radios, "", now.Add(-time.Millisecond))) != 0 {
+			t.Fatal("early retry")
+		}
+	}
+	s.Eng.Read(func(st *cad.State) {
+		if len(st.Emergencies) > 0 {
+			t.Fatal("early panic")
+		}
+	})
+	d.welfare(s, radios, "", now)
+	d.welfare(s, radios, "", now)
+	s.Eng.Read(func(st *cad.State) {
+		pages := centralPanicPages(st, radios, time.Now())
+		if len(st.Emergencies) != 1 || len(pages) != 1 || pages[0]["to"] != "channel" || !strings.HasPrefix(pages[0]["id"], "priority-one-welfare-") {
+			t.Fatal("missing priority one", pages)
+		}
+	})
+}

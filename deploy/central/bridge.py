@@ -456,12 +456,12 @@ class Bridge:
             return msg
         finally:
             self.pending.pop(seq,None)
-    async def speak(self,to,text,direct=False):
+    async def speak(self,to,text,direct=False,*,broadcast=False):
         if not to or not self.online.is_set(): raise RuntimeError('No private recipient')
         frames=await asyncio.to_thread(voice,text)
         async with self.output:
             header=base64.b64encode(struct.pack('<HBB',16000,1,20)).decode()
-            target={'username':to} if direct else {'channel':self.channel,'for':to}
+            target={'channel':self.channel} if broadcast else {'username':to} if direct else {'channel':self.channel,'for':to}
             reply=await self.send('start_stream',type='audio',
                 codec='opus',codec_header=header,packet_duration=20,**target)
             sid=reply['stream_id']
@@ -888,6 +888,7 @@ class Bridge:
             except Exception as exc:
                 logging.warning('Radio command unavailable (%s)',type(exc).__name__)
     async def dispatch(self):
+        delivered=''
         while True:
             await self.online.wait()
             now=time.monotonic()
@@ -897,7 +898,8 @@ class Bridge:
             self.text_seen={k:v for k,v in self.text_seen.items() if now-v<600}
             self.sent={k:v for k,v in self.sent.items() if now-v<240}
             try:
-                result=await asyncio.to_thread(self.cad,'poll',{})
+                result=await asyncio.to_thread(self.cad,'poll',{'Delivered':delivered} if delivered else {})
+                delivered=''
                 if self.mode!=result['mode']:
                     self.streams.clear()
                     self.audio.clear()
@@ -911,12 +913,17 @@ class Bridge:
                 self.mode=result['mode']
                 for row in result['messages']:
                     if self.mode!='live' or row['id'] in self.sent:continue
-                    try:await self.speak(row['to'],row['text'])
+                    broadcast=row['id'].startswith('priority-one-welfare-') and row['to']=='channel'
+                    try:
+                        if broadcast:await self.speak(row['to'],row['text'],broadcast=True)
+                        else:await self.speak(row['to'],row['text'])
                     except Exception:
                         logging.warning('Directed notification unavailable')
                         continue
-                    self.last[row['to']]=(time.monotonic(),row['text'])
-                    if row['id'].startswith('welfare-'):self.welfare[(row['to'],False)]=time.time()
+                    if not broadcast:self.last[row['to']]=(time.monotonic(),row['text'])
+                    if row['id'].startswith('welfare-'):
+                        delivered=row['id']
+                        self.welfare[(row['to'],False)]=time.time()
                     self.sent[row['id']]=time.monotonic()
                     break
             except Exception as exc:

@@ -75,3 +75,40 @@ func TestCentral(t *testing.T) {
 		t.Fatal("no alarm")
 	}
 }
+
+func TestCentralMissedChecks(t *testing.T) {
+	e, err := OpenWithDefaults(t.TempDir()+"/ledger.jsonl", LASSettings(), LASCallTypes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	for id, kind := range map[string]string{"A": "patrol", "B": "patrol", "C": "security-supervisor", "D": "site", "E": "patrol"} {
+		if err = e.SaveUnit(SystemActor, UnitDef{ID: id, Type: kind}); err != nil {
+			t.Fatal(err)
+		}
+		if id != "E" {
+			if _, err = e.CentralRadio("on"+id, id, "10-08", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err = e.CentralRadio("offE", "E", "10-07", ""); err != nil {
+		t.Fatal(err)
+	}
+	u := e.st.Units["A"]
+	before := u.Checked
+	if _, err = e.CentralRadio("answered", "A", "10-99", ""); err != nil {
+		t.Fatal(err)
+	}
+	if num, _, _ := e.CentralMissedChecks("stale", "A", before, u.StatusAt); num != "" || u.Emergency != "" {
+		t.Fatal("late response ignored")
+	}
+	num, count, err := e.CentralMissedChecks("welfare-A-1", "A", u.Checked, u.StatusAt)
+	if err != nil || count != 3 || u.Emergency == "" || u.Incident != "" || e.st.Incidents[num].Priority != 1 || e.st.Units["C"].Incident != num || e.st.Units["E"].Incident != "" {
+		t.Fatal(num, count, err)
+	}
+	e.CentralMissedChecks("welfare-A-1", "A", u.Checked, u.StatusAt)
+	if len(e.st.Emergencies) != 1 || len(e.st.Incidents) != 1 {
+		t.Fatal("duplicate escalation")
+	}
+}

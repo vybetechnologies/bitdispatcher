@@ -44,3 +44,18 @@ func TestCentralConsent(t *testing.T) {
 		}
 	}
 }
+
+func TestCentralAttempts(t *testing.T) {
+	now := time.Now()
+	w := welfareRound{Key: "welfare-A", Next: now}
+	for i := 1; i <= 3; i++ {
+		key := w.token()
+		if w.receipt(key, now.Add(-time.Second)) || !w.receipt(key, now) || w.Sent != i || w.receipt(key, now.Add(time.Minute)) {
+			t.Fatal("timing or replay", i)
+		}
+		now = now.Add(time.Minute)
+	}
+	if w.receipt(w.token(), now) || !w.Next.Equal(now) {
+		t.Fatal("fourth attempt")
+	}
+}
