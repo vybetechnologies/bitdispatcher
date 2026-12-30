@@ -67,8 +67,9 @@ func (d *centralDesk) screenDestination(s *Server, id, origin string) map[string
 	return map[string]any{"destination": map[string]any{
 		"type": "number", "number": phone, "description": "Available LAS duty officer",
 		"transferPlan": map[string]any{
-			"mode":        "warm-transfer-experimental",
-			"summaryPlan": map[string]any{"enabled": false},
+			"mode":         "warm-transfer-experimental",
+			"holdAudioUrl": "https://cad.lakesareasecurity.com/api/central/hold.wav",
+			"summaryPlan":  map[string]any{"enabled": false},
 			"transferAssistant": map[string]any{
 				"firstMessage":     "Central Dispatch. Can you take this call?",
 				"firstMessageMode": "assistant-speaks-first", "maxDurationSeconds": 90, "silenceTimeoutSeconds": 30, "assistantHooksInheritEnabled": false,

@@ -93,6 +93,7 @@ func (s *Server) centralRoutes() {
 	if json.Unmarshal(centralBook, &d.codes) != nil {
 		panic("invalid Central codebook")
 	}
+	s.mux.HandleFunc("GET /api/central/hold.wav", centralHold)
 	d.operationRoutes(s)
 	slog.Info("Central duty roster loaded", "eligible", len(s.centralDutyUnits()))
 	file := filepath.Join(s.DataDir, "central.json")
@@ -316,6 +317,14 @@ func (s *Server) centralRoutes() {
 		d.lastRadio = time.Now()
 		messages := []map[string]string{}
 		if d.config.Mode == "live" {
+			radios := map[string]string{}
+			duty := s.centralDutyUnits()
+			for sender, name := range d.config.Accounts {
+				if id := s.Auth.MDTUnitFor(name); id != "" && duty[id] == name {
+					radios[sender] = id
+				}
+			}
+			s.Eng.Read(func(st *cad.State) { messages = append(messages, centralPanicPages(st, radios, time.Now())...) })
 			for sender, name := range d.config.Accounts {
 				id := s.Auth.MDTUnitFor(name)
 				if id == "" {
@@ -326,7 +335,7 @@ func (s *Server) centralRoutes() {
 					if u != nil && u.Status != cad.OutOfService && u.Emergency == "" {
 						messages = d.welfare(s, messages, id, sender, name, u.Checked, u.StatusAt)
 					}
-					if u == nil || u.Status != cad.Dispatched {
+					if u == nil || u.Emergency != "" || u.Status != cad.Dispatched {
 						return
 					}
 					j := st.Incidents[u.Incident]

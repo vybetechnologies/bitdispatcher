@@ -10,6 +10,44 @@ from bridge import Bridge, command, voice, parse_identity
 class TestCentral(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.b=Bridge({'ZELLO_USERNAME':'central','ZELLO_CHANNEL':'Test'})
+    async def test_panic_paths(self):
+        from bridge import panic_code
+        from unittest.mock import AsyncMock,Mock
+        import time
+        b=self.b
+        b.mode='live'
+        for phrase in ('Central test panic','Central cancel panic','no emergency','panic drill','false alarm','Central emergency test'):
+            self.assertIsNone(panic_code(phrase))
+        b.cad=Mock(return_value={'live':True,'reply':'Emergency recorded in CAD.'})
+        b.speak=AsyncMock()
+        event=dict(command='on_text_message',channel='Test',message_id=101,text='PANIC',**{'from':'admin'})
+        b.receive(dict(event,history=True))
+        b.receive(dict(event,channel='Elsewhere'))
+        self.assertTrue(b.panic_queue.empty())
+        b.receive(event)
+        b.receive(event)
+        self.assertEqual(b.panic_queue.qsize(),1)
+        task=asyncio.create_task(b.emergencies())
+        try:
+            async with asyncio.timeout(2):
+                while not b.speak.await_count:await asyncio.sleep(.01)
+            self.assertEqual(b.cad.call_args.args[1]['Code'],'10-57')
+            self.assertEqual(b.cad.call_args.args[1]['Sender'],'admin')
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+        ts=time.time()
+        b.streams[11]=('admin',ts,False)
+        with patch('listen.recognize',return_value=('central panic',.96)):
+            await b.listen(11,ts,[(1,b'frame')])
+        self.assertEqual(b.panic_queue.get_nowait()[3],'10-57')
+        b.streams[13]=('admin',ts,False)
+        with patch('listen.recognize',side_effect=[('central may day',.63),('central mayday',1)]):
+            await b.listen(13,ts,[(1,b'frame')])
+        self.assertEqual(b.panic_queue.get_nowait()[3],'10-57')
+        b.streams[12]=('admin',ts,False)
+        b.receive(dict(command='on_transcription',stream_id=12,sender='admin',text='Central, officer down',confidence=.95))
+        self.assertEqual(b.panic_queue.get_nowait()[3],'10-31')
     def test_records(self):
         from bridge import record_request
         self.assertEqual(record_request('Central run North Dakota plate Alpha Bravo one two',.99)[1]['plate'],'AB12')

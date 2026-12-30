@@ -241,11 +241,28 @@ QUESTIONS={'ask-record':'Ten nine. A person or a plate?',
            'ask-call':'Ten nine. Do you need the assignment or have an update?',
            'ask-repeat':'Ten nine.'}
 
+def panic_code(words):
+    if words.lower().strip()=='central may day':return '10-57'
+    body=' '.join(re.findall('[a-z0-9]+',words.lower())).removeprefix('central ')
+    if re.search(r'\b(test|testing|training|drill|simulation|no|not|cancel|false|accidental|practice|reset|check|never|clear|ignore)\b',body):
+        return None
+    if re.fullmatch(r'(?:officer down|(?:ten|10) (?:31|thirty one)|1031)(?: at .+)?',body):
+        return '10-31'
+    if re.fullmatch(r'(?:(?:activate |initiate |send )?panic(?: alarm| alert| button)?|mayday(?: mayday){0,2}|emergency(?: emergency){0,2}|(?:ten|10) (?:57|fifty seven)|1057)(?: at .+)?',body):
+        return '10-57'
+    return None
+
+PREVIEW_GRAMMAR.extend([pre+word for pre in ('','central ') for word in
+    ('panic','panic alert','activate panic','mayday','officer down','emergency','ten fifty seven','ten thirty one')])
+
 def command(transcript, confidence):
     text = ' '.join(re.sub(r'[^a-z0-9 ]',' ',transcript.lower()).split())
     if not text.startswith('central '):
         return None
     text = text[8:]
+    urgent=panic_code(text)
+    if urgent:return urgent if confidence>=.75 else 'unclear'
+    if re.search(r'\b(test|testing|training|drill|simulation|no|not|cancel|false|practice|reset|ignore)\b',text):return 'unclear'
     if re.search(r'\b(officer down|mayday|emergency|(?:10|ten) (?:31|57|thirty one|fifty seven))\b',text):
         if confidence<0.75:return 'unclear'
         return '10-31' if re.search(r'\b(officer down|31|thirty one)\b',text) else '10-57'
@@ -415,6 +432,7 @@ class Bridge:
         self.local_tasks=set()
         self.streams={}
         self.sent={}
+        self.panic_queue=asyncio.Queue()
         self.online=asyncio.Event()
         self.output=asyncio.Lock()
         self.queue=asyncio.PriorityQueue(64)
@@ -476,6 +494,26 @@ class Bridge:
         if confidence<.30:return 'retry-both',{}
         return person_followup(text)
 
+    def panic(self,sender,direct,ts,code):
+        if self.mode!='live' or not sender or code not in ('10-31','10-57'):return
+        self.panic_queue.put_nowait((sender,direct,ts,code,uuid.uuid4().hex))
+
+    async def emergencies(self):
+        # A slow records lookup or long spoken response must not delay CAD.
+        while True:
+            sender,direct,ts,code,key=await self.panic_queue.get()
+            try:
+                if time.time()-ts>40:continue
+                res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query={},Claimed='',Sender=sender,At=int(ts),Code=code,Place=''))
+                reply=res['reply'] if res.get('live') else 'Emergency not confirmed. Use alternate emergency procedures.'
+            except Exception:
+                logging.error('Emergency submission unconfirmed')
+                reply='Emergency not confirmed. Use alternate emergency procedures.'
+            try:
+                await self.speak(sender,reply,direct)
+            except Exception:
+                logging.error('Emergency receipt could not be delivered')
+
     def receive(self,m):
         cmd=m.get('command')
         if not cmd and m.get('seq') in self.pending:
@@ -491,6 +529,11 @@ class Bridge:
             key=(sender,direct,mid)
             if key in self.text_seen or self.queue.full():return
             text=m.get('text','').strip()
+            urgent=panic_code(text) if len(text)<=200 else None
+            if urgent:
+                self.text_seen[key]=time.monotonic()
+                self.panic(sender,direct,time.time(),urgent)
+                return
             req=self.followup(sender,direct,text,1) if text and len(text)<=200 else None
             if not text or len(text)>200 or (not req and not direct and not re.match(r'^central\b',text,re.I)):return
             req=req or record_request(text if text.lower().startswith('central') else 'central '+text,1)
@@ -557,6 +600,11 @@ class Bridge:
             return
         if direct and self.mode=='shadow' and sender in ('admin','dylan.sebesta') and not check:return
         text=m.get('text','').strip()
+        if self.mode=='live' and panic_code(text) and float(m.get('confidence',0))>=.75:
+            self.streams.pop(sid,None)
+            self.audio.pop(sid,None)
+            self.panic(sender,direct,ts,panic_code(text))
+            return
         if self.mode=='live' and (sid in self.audio or (sid,ts) in self.decoding):
             if command(text,float(m.get('confidence',0))) in (None,'unclear') or 'confirm status' in text.lower() or 'cancel status' in text.lower():
                 return
@@ -628,13 +676,17 @@ class Bridge:
                         record=draft
                 if not record and re.match(r'^central (?:run|check|confirm check|cancel check|records|ten twenty eight)',raw):
                     record=('records-person' if 'person' in raw else 'records-help',{})
-            words,confidence=await asyncio.to_thread(recognize,packets,PREVIEW_GRAMMAR) if not record else ('',0)
+            words,confidence=await asyncio.to_thread(recognize,packets,PREVIEW_GRAMMAR) if not record or panic_code(raw) else ('',0)
         except Exception as exc:
             logging.warning('Local recognition unavailable (%s)',type(exc).__name__)
             words,confidence='',0
         stream=self.streams.get(sid)
         if self.mode not in ('shadow','live') or not stream or stream[1]!=ts or time.time()-ts>40:return
         sender,_,direct=stream
+        if self.mode=='live' and panic_code(raw) and (sid,ts) not in self.conflicts and (score>=.70 or (raw=='central may day' and score>=.60 and confidence>=.95)) and confidence>=.75 and panic_code(raw)==panic_code(words):
+            self.streams.pop(sid,None)
+            self.panic(sender,direct,ts,panic_code(raw))
+            return
         if record and self.mode=='live' and not self.queue.full():
             self.streams.pop(sid,None)
             self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,record[1],'',sender,record[0],''))
@@ -859,7 +911,10 @@ class Bridge:
                 self.mode=result['mode']
                 for row in result['messages']:
                     if self.mode!='live' or row['id'] in self.sent:continue
-                    await self.speak(row['to'],row['text'])
+                    try:await self.speak(row['to'],row['text'])
+                    except Exception:
+                        logging.warning('Directed notification unavailable')
+                        continue
                     self.last[row['to']]=(time.monotonic(),row['text'])
                     if row['id'].startswith('welfare-'):self.welfare[(row['to'],False)]=time.time()
                     self.sent[row['id']]=time.monotonic()
@@ -884,6 +939,7 @@ class Bridge:
                 tg.create_task(self.rx())
                 tg.create_task(self.login())
                 tg.create_task(self.radio())
+                tg.create_task(self.emergencies())
 
 if __name__=='__main__':
     asyncio.run(Bridge(os.environ).run())

@@ -261,3 +261,32 @@ func TestCentralScreen(t *testing.T) {
 		t.Fatal("screening")
 	}
 }
+
+func TestCentralPanicPages(t *testing.T) {
+	now := time.Now()
+	em := &cad.Emergency{Key: "fixture", Unit: "A", Raised: now}
+	st := &cad.State{Emergencies: map[string]*cad.Emergency{"fixture": em}, Units: map[string]*cad.Unit{"A": {Status: cad.Available, Emergency: "fixture"}, "B": {Status: cad.Available}, "C": {Status: cad.OutOfService}}}
+	radios := map[string]string{"one": "A", "two": "B", "three": "C"}
+	for _, source := range []string{"mobile terminal", "Central · Zello"} {
+		em.ChannelName = source
+		pages := centralPanicPages(st, radios, now)
+		if len(pages) != 1 || pages[0]["to"] != "two" || !strings.Contains(pages[0]["text"], "Officer emergency") {
+			t.Fatal(pages)
+		}
+		if centralPanicPages(st, radios, now.Add(time.Minute))[0]["id"] == pages[0]["id"] {
+			t.Fatal("missing reminder")
+		}
+	}
+	em.AckedAt = now
+	if len(centralPanicPages(st, radios, now)) != 0 {
+		t.Fatal("acknowledged")
+	}
+}
+func TestCentralHold(t *testing.T) {
+	w := httptest.NewRecorder()
+	centralHold(w, httptest.NewRequest("GET", "/api/central/hold.wav", nil))
+	b := w.Body.Bytes()
+	if w.Code != 200 || len(b) != 32044 || string(b[:4]) != "RIFF" || !bytes.Equal(b[44:], make([]byte, 32000)) {
+		t.Fatal("hold audio")
+	}
+}
