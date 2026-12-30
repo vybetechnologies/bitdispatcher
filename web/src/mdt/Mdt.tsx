@@ -1,3 +1,4 @@
+import {DispatchAudio} from './DispatchAudio'
 import Citations from '../citations/Citations'
 import {RecordDetailsDisplay} from '../records/RecordDetails'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -268,6 +269,7 @@ export default function Mdt() {
                   {m.alarm && <span className="chip bg-orange-500/30 text-base text-orange-100">{m.alarm}</span>}
                   <span className="ml-auto font-mono text-sm text-slate-400">{inc.number}</span>
                 </div>
+                <DispatchAudio key={inc.number} number={inc.number}/>
                 {m.papers && <div role="alert" className="mt-2 rounded border border-rose-600 bg-rose-950/50 px-2 py-1 text-base font-bold text-rose-100">{m.papers.count} active {m.papers.count === 1 ? 'paper' : 'papers'} at this address ({m.papers.kinds.join(', ')}){m.papers.caution ? ` · CAUTION: ${m.papers.caution}` : ''}</div>}
                 {(m.cautions ?? []).map((c) => <div key={c.id} role="note" className="mt-2 rounded border border-yellow-600 bg-yellow-500/10 px-2 py-1 text-sm text-yellow-100"><b>{c.name}:</b> {c.note}</div>)}
                 <div className="mdt-address">

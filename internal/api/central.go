@@ -35,6 +35,7 @@ type centralConfig struct {
 	Sites    []centralSite
 }
 type centralDesk struct {
+	phoneAudio map[string]livePhone
 	sync.Mutex
 	screens     map[string]screenRequest
 	ops         centralOps
@@ -51,7 +52,7 @@ type centralDesk struct {
 var centralID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,96}$")
 var dangerWords = regexp.MustCompile("(?i)\\b(shoot\\w*|gun\\w*|weapon\\w*|knife|blood|bleeding|injur\\w*|fire|fight\\w*|assault\\w*|threat\\w*|attack\\w*|emergency|ambulance|medical|unconscious|overdose|danger\\w*|suicid\\w*|breaking in|robbery|bomb|help me)\\b")
 
-const centralGreeting = "Central Dispatch. This is the automated dispatcher for Lakes Area Security. If this is an emergency, call nine one one now. How can I help you?"
+const centralGreeting = "Central Dispatch. This is the automated dispatcher for Lakes Area Security. If this is an emergency, call nine one one now. LAS records this call and assigned officers may listen. How can I help you?"
 
 var needsStaff = regexp.MustCompile(`(?i)\b(break.in|burglary|trespass\w*|suspicious person|intruder|confront\w*|theft|domestic|alarm|disturbance|unknown risk)\b`)
 
@@ -199,6 +200,7 @@ func (s *Server) centralRoutes() {
 	}
 	s.radioRoutes()
 	s.pictureRoute()
+	d.listenRoute(s)
 	s.phraseRoute()
 	s.mux.HandleFunc("POST /api/central/update", protect(radio, func(w http.ResponseWriter, r *http.Request) { d.radioUpdate(s, w, r) }))
 	s.mux.HandleFunc("POST /api/central/vapi", protect(phone, func(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +210,7 @@ func (s *Server) centralRoutes() {
 				Call struct {
 					Type     string
 					ID       string
+					Monitor  struct{ ListenURL string }
 					Customer struct{ Number string }
 				}
 				ToolCallList []struct {
@@ -223,6 +226,17 @@ func (s *Server) centralRoutes() {
 			return
 		}
 		m := req.Message
+		if m.Type == "end-of-call-report" || m.Type == "transfer-destination-request" {
+			for n, p := range d.phoneAudio {
+				if p.ID == m.Call.ID {
+					delete(d.phoneAudio, n)
+				}
+			}
+			if m.Type == "end-of-call-report" {
+				writeJSON(w, 200, map[string]any{})
+				return
+			}
+		}
 		if m.Type == "transfer-destination-request" {
 			if m.Call.Type != "inboundPhoneCall" || !centralID.MatchString(m.Call.ID) {
 				writeJSON(w, 200, map[string]string{"error": "Inbound only"})
@@ -265,6 +279,10 @@ func (s *Server) centralRoutes() {
 		}
 		if t.Function.Name == "submit_call" && json.Unmarshal(raw, &args) == nil {
 			args.origin = m.Call.Customer.Number
+			if m.Call.Type == "inboundPhoneCall" {
+				args.inbound = true
+				args.listen = m.Call.Monitor.ListenURL
+			}
 			result = d.take(s, m.Call.ID, args)
 		}
 		writeJSON(w, 200, map[string]any{"results": []map[string]string{{"toolCallId": t.ID, "result": result}}})
@@ -402,6 +420,8 @@ func (s *Server) centralRoutes() {
 }
 
 type centralCall struct {
+	inbound                                           bool
+	listen                                            string
 	Address, Name, Callback, Summary, Kind, Recipient string
 	origin                                            string
 	CallbackRequested, Confirmed, Safe                bool
@@ -466,6 +486,9 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 		}
 	}
 	number, _, err := s.Eng.CentralIntake(id, n, allow, n.Type == "PATROL" && !n.LocVerified)
+	if number != "" && x.inbound && label == "" {
+		d.bindPhone(number, id, x.listen, time.Now())
+	}
 	if number != "" && x.CallbackRequested {
 		d.callback(s, number, x)
 	}

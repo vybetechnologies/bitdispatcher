@@ -207,7 +207,7 @@ func (d *centralDesk) operationRoutes(s *Server) {
 			fail(w, 500, "Cannot reserve call")
 			return
 		}
-		payload, _ := json.Marshal(map[string]any{"phoneNumberId": line, "assistantId": "c4bae778-0c77-4474-ace3-01e508be34bc", "customer": map[string]string{"number": phone}, "assistantOverrides": map[string]string{"firstMessage": greeting}})
+		payload, _ := json.Marshal(map[string]any{"phoneNumberId": line, "assistantId": "c4bae778-0c77-4474-ace3-01e508be34bc", "customer": map[string]string{"number": phone}, "assistantOverrides": map[string]any{"firstMessage": greeting, "artifactPlan": map[string]any{"recordingEnabled": false, "videoRecordingEnabled": false, "transcriptPlan": map[string]bool{"enabled": false}}}})
 		req, _ := http.NewRequest("POST", "https://api.vapi.ai/call", bytes.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Content-Type", "application/json")
