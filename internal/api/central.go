@@ -36,6 +36,7 @@ type centralConfig struct {
 }
 type centralDesk struct {
 	sync.Mutex
+	screens     map[string]screenRequest
 	ops         centralOps
 	updates     map[string]dispatchUpdate
 	checks      map[string]radioCheck
@@ -50,7 +51,7 @@ type centralDesk struct {
 var centralID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,96}$")
 var dangerWords = regexp.MustCompile("(?i)\\b(shoot\\w*|gun\\w*|weapon\\w*|knife|blood|bleeding|injur\\w*|fire|fight\\w*|assault\\w*|threat\\w*|attack\\w*|emergency|ambulance|medical|unconscious|overdose|danger\\w*|suicid\\w*|breaking in|robbery|bomb|help me)\\b")
 
-const centralGreeting = "Central Dispatch. This is the automated dispatcher for Lakes Area Security. If this is an emergency, call nine one one now. What is the address where you need security?"
+const centralGreeting = "Central Dispatch. This is the automated dispatcher for Lakes Area Security. If this is an emergency, call nine one one now. How can I help you?"
 
 var needsStaff = regexp.MustCompile(`(?i)\b(break.in|burglary|trespass\w*|suspicious person|intruder|confront\w*|theft|domestic|alarm|disturbance|unknown risk)\b`)
 
@@ -189,7 +190,9 @@ func (s *Server) centralRoutes() {
 	s.mux.HandleFunc("POST /api/central/vapi", protect(phone, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Message struct {
+				Type string
 				Call struct {
+					Type     string
 					ID       string
 					Customer struct{ Number string }
 				}
@@ -206,6 +209,14 @@ func (s *Server) centralRoutes() {
 			return
 		}
 		m := req.Message
+		if m.Type == "transfer-destination-request" {
+			if m.Call.Type != "inboundPhoneCall" || !centralID.MatchString(m.Call.ID) {
+				writeJSON(w, 200, map[string]string{"error": "Inbound only"})
+				return
+			}
+			writeJSON(w, 200, d.screenDestination(s, m.Call.ID, m.Call.Customer.Number))
+			return
+		}
 		if !centralID.MatchString(m.Call.ID) || len(m.ToolCallList) != 1 {
 			fail(w, 400, "One call at a time")
 			return
@@ -218,6 +229,26 @@ func (s *Server) centralRoutes() {
 			raw = []byte(encoded)
 		}
 		result := "CAD unavailable. Do not promise dispatch."
+		if t.Function.Name == "screen_officer" {
+			result = "Unable to connect. Offer to take a message."
+			var x screenRequest
+			if m.Call.Type == "inboundPhoneCall" && json.Unmarshal(raw, &x) == nil && !d.seen["screen-"+m.Call.ID] {
+				if d.screens == nil {
+					d.screens = map[string]screenRequest{}
+				}
+				for k, v := range d.screens {
+					if time.Now().After(v.Expires) {
+						delete(d.screens, k)
+					}
+				}
+				delete(d.screens, m.Call.ID)
+				x.Expires = time.Now().Add(45 * time.Second)
+				if d.screenNumber(s, x, m.Call.Customer.Number) != "" {
+					d.screens[m.Call.ID] = x
+					result = "Ready. Invoke transferCall now with no destination. If caller returns, take a message."
+				}
+			}
+		}
 		if t.Function.Name == "submit_call" && json.Unmarshal(raw, &args) == nil {
 			args.origin = m.Call.Customer.Number
 			result = d.take(s, m.Call.ID, args)
@@ -325,9 +356,9 @@ func (s *Server) centralRoutes() {
 }
 
 type centralCall struct {
-	Address, Name, Callback, Summary, Kind string
-	origin                                 string
-	CallbackRequested, Confirmed, Safe     bool
+	Address, Name, Callback, Summary, Kind, Recipient string
+	origin                                            string
+	CallbackRequested, Confirmed, Safe                bool
 }
 
 func centralNotice(s *Server, subject string) {
@@ -347,10 +378,16 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 		d.lastPreview = "Phone intake received in simulation. No incident created."
 		return "Simulation only. No dispatch. Explain the limitation clearly."
 	}
-	if len(x.Address) > 240 || len(x.Callback) > 40 || len(x.Summary) > 1800 || len(x.Name) > 120 || strings.TrimSpace(x.Summary) == "" {
+	if len(x.Recipient) > 100 || len(x.Address) > 240 || len(x.Callback) > 40 || len(x.Summary) > 1800 || len(x.Name) > 120 || strings.TrimSpace(x.Summary) == "" {
 		return "Explain the limitation clearly. No CAD confirmation."
 	}
 	n := cad.NewIncident{Type: "OTHER", Priority: 3, Location: &ng911.Location{Address: x.Address}, Caller: &cad.Caller{Name: x.Name, Callback: x.Callback}, Narrative: "Central telephone intake · " + x.Summary}
+	label := map[string]string{"report": "Report number request", "officer": "Officer message", "supervisor": "Supervisor request", "information": "Information request"}[x.Kind]
+	if label != "" && !urgent {
+		n.Priority = 5
+		n.Location = nil
+		n.Narrative = label + " - " + strings.Join(strings.Fields(x.Recipient), " ") + " - " + x.Summary
+	}
 	allow := map[string]bool{}
 	if urgent {
 		n.Priority = 1
@@ -394,6 +431,35 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 	if number != "" && x.CallbackRequested {
 		d.callback(s, number, x)
 	}
+	if label != "" && !urgent {
+		if number == "" || err != nil {
+			return "The message was not confirmed. Do not promise follow-up."
+		}
+		if !d.seen["call-"+id] {
+			d.seen["call-"+id] = true
+			centralNotice(s, label+" "+number)
+			if x.Kind == "officer" && s.mailer != nil && strings.TrimSpace(x.Recipient) != "" {
+				target := strings.TrimSpace(x.Recipient)
+				var matches []string
+				for _, u := range s.Auth.List() {
+					if u.Disabled || u.Demo || u.MDTUnit == "" || !slices.Contains(u.Duties, auth.DutyField) {
+						continue
+					}
+					if strings.EqualFold(target, u.MDTUnit) || strings.EqualFold(target, u.Name) {
+						if u.Notify && u.Email != "" {
+							matches = append(matches, u.Email)
+						} else {
+							matches = append(matches, "")
+						}
+					}
+				}
+				if len(matches) == 1 && matches[0] != "" {
+					s.mailer.enqueue(matches[0], "Central message "+number, "Review the request in LAS CAD at https://cad.lakesareasecurity.com")
+				}
+			}
+		}
+		return "Message logged. Today's message reference is " + number + ". This is not a prior report number. No officer was dispatched. Do not promise delivery or callback timing."
+	}
 	if err == nil && unit != "" {
 		return "A security unit was assigned. Arrival and acknowledgment are not confirmed. Do not give an ETA."
 	}
@@ -420,10 +486,10 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 func (d *centralDesk) respond(s *Server, id, unit, code, place string) string {
 	prefix := centralSpell(unit) + ", Central. "
 	if code == "unclear" && d.config.Mode == "live" {
-		return prefix + "Say again. No action taken."
+		return prefix + "Ten nine."
 	}
 	if d.codes[code] == "" {
-		return prefix + "Say again using a single ten code."
+		return prefix + "Ten nine."
 	}
 	if d.config.Mode != "live" {
 		return "Simulation only. " + d.codes[code]

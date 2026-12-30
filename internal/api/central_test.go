@@ -56,6 +56,27 @@ func TestCentralRouting(t *testing.T) {
 			}
 		}
 	})
+	for _, kind := range []string{"officer", "supervisor", "report", "information"} {
+		msg := strings.NewReplacer("fixture", kind, "Gun reported", "Please return my call", "patrol", kind, "Test", "").Replace(body)
+		w := post("vapi", "V", msg)
+		if !strings.Contains(w.Body.String(), "Message logged") {
+			t.Fatal(kind, w.Body.String())
+		}
+	}
+	s.Eng.Read(func(st *cad.State) {
+		count := 0
+		for _, j := range st.Incidents {
+			if j.Priority == 5 {
+				count++
+				if len(j.Units) != 0 || j.Location != nil || j.Type != "OTHER" {
+					t.Fatal("message treated as dispatch")
+				}
+			}
+		}
+		if count != 4 {
+			t.Fatal(count)
+		}
+	})
 	x, _ := json.Marshal(map[string]any{"Sender": "unknown", "Channel": "LAS", "Code": "10-08", "ID": "msg", "At": time.Now().Unix()})
 	if post("radio", "R", string(x)).Code != 403 {
 		t.Fatal("unmapped")
@@ -189,5 +210,34 @@ func TestCentralWarrantSummary(t *testing.T) {
 	p.Warrants = p.Warrants[1:]
 	if strings.Contains(radioSummary(hits, false, time.Now()), "marked active") {
 		t.Fatal("stale warrant")
+	}
+}
+func TestCentralScreen(t *testing.T) {
+	_, s, _ := newServer(t)
+	s.LAS = true
+	s.DataDir = t.TempDir()
+	if s.Auth.Save("alice", "Alice Smith", auth.Field, auth.GeneratePassword(), false) != nil || s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: "SEC1", Type: "patrol", Agency: "LAS"}) != nil || s.Auth.SetMDTUnit("alice", "SEC1") != nil {
+		t.Fatal("fixture")
+	}
+	d := centralDesk{config: centralConfig{Mode: "live"}, seen: map[string]bool{}, ops: centralOps{Rules: map[string]checkRule{"SEC1": {User: "alice", Phone: "+17015550101"}}, Last: map[string]time.Time{}}}
+	x := screenRequest{Recipient: "Alice Smith", Expires: time.Now().Add(time.Minute)}
+	const caller = "+17015550102"
+	s.Eng.Read(func(st *cad.State) { st.Units["SEC1"].Status = cad.OutOfService })
+	if d.screenNumber(s, x, caller) != "" {
+		t.Fatal("off duty")
+	}
+	s.Eng.Read(func(st *cad.State) { st.Units["SEC1"].Status = cad.Available })
+	if d.screenNumber(s, x, caller) == "" {
+		t.Fatal("available")
+	}
+	x.Supervisor = true
+	if d.screenNumber(s, x, caller) != "" {
+		t.Fatal("not supervisor")
+	}
+	x.Supervisor = false
+	d.screens = map[string]screenRequest{"test": x}
+	data, _ := json.Marshal(d.screenDestination(s, "test", caller))
+	if !strings.Contains(string(data), "warm-transfer-experimental") || d.screenDestination(s, "test", caller)["error"] == nil {
+		t.Fatal("screening")
 	}
 }

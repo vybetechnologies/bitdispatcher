@@ -196,6 +196,51 @@ def record_request(words,confidence):
     state='ND' if m[1] in ('nd','north dakota') else 'MN'
     return 'records-start',dict(kind='vehicle',state=state,plate=plate)
 
+def interpret(words):
+    """Infer a question or proposal from the whole utterance, never write CAD here."""
+    body=' '.join(re.findall('[a-z0-9]+',words.lower())).removeprefix('central ')
+    tokens=set(body.split())
+    if body in ('my status','status','unit status'):return 'desk-status'
+    if body in ('my assignment','assignment'):return 'desk-assignment'
+    if tokens.intersection(('emergency','mayday','help','weapon','shots','down','backup','danger','injured')):
+        return None
+    if re.search(r'\b(?:repeat|say again|come again|missed that|didn t catch|ten nine|10 0?9)\b',body):
+        return '10-09'
+    if tokens.intersection(('not','never','negative','cancel','no','don','was','wasn','if','later','tomorrow','when','will','before','after')):
+        return None
+    person=bool(tokens & {'name','person','guy','individual','subject','someone','somebody','lady','man','woman'})
+    vehicle=bool(tokens & {'car','plate','plates','tag','tags','vehicle','license','registration'})
+    if tokens & {'run','check','lookup','look','looking','search','identify','records','trace'}:
+        if person and vehicle:return 'ask-record'
+        if person:return 'records-person'
+        if vehicle:return 'records-plate'
+        if tokens & {'run','lookup','search','records'}:return 'ask-record'
+    if tokens & {'assignment','assigned','address','location','destination','headed','call'} and tokens & {'which','where','what','give','read','remind','send'}:
+        return 'desk-assignment'
+    if tokens & {'status','show','showing','listed','marked','have'} and tokens & {'what','how','current','currently','read'}:
+        return 'desk-status'
+    if tokens & {'time','clock'} and tokens & {'what','give','current','tell'}:return '10-36'
+    if re.search(r'\b(?:hear me|copy me|how do i sound|radio test|how am i coming through)\b',body):return '10-02'
+    if tokens & {'he','she','they','them','his','her','youre','their','unit','officer'}:return None
+    proposals=set()
+    if tokens & {'arrived','arriving'} or re.search(r'\b(?:on|at|made it to|pulled up to) (?:the )?(?:scene|site|location|address|property|call)\b',body):
+        proposals.add('10-97')
+    if tokens & {'heading','headed','responding','enroute','rolling'} or re.search(r'\b(?:my way|en route|in route|going to the call)\b',body):
+        proposals.add('10-77')
+    if re.search(r'\b(?:out of service|off duty|signing off|unavailable|done for the (?:night|day)|ending my shift)\b',body):
+        proposals.add('10-07')
+    if re.search(r'\b(?:in service|on duty|available|starting my shift|back on patrol|ready for (?:a |another |the next )?calls?)\b',body):
+        proposals.add('10-08')
+    if len(proposals)==1:return 'status-offer-'+proposals.pop()
+    if proposals or tokens & {'status','service','duty','mark','show'}:return 'ask-status'
+    if tokens & {'call','assignment','incident'}:return 'ask-call'
+    return None
+
+QUESTIONS={'ask-record':'Ten nine. A person or a plate?',
+           'ask-status':'Ten nine. What status should I show you?',
+           'ask-call':'Ten nine. Do you need the assignment or have an update?',
+           'ask-repeat':'Ten nine.'}
+
 def command(transcript, confidence):
     text = ' '.join(re.sub(r'[^a-z0-9 ]',' ',transcript.lower()).split())
     if not text.startswith('central '):
@@ -239,17 +284,91 @@ def radio_words(text):
         reply = 'Central. '+reply
     return unit+'. '+reply
 
+# Piper acknowledges each completed WAV by printing its path. Keep the
+# model resident and reuse one anonymous memory file under a single lock.
+import threading
+import select
+import atexit
+_voice_lock=threading.Lock()
+_worker=None
+_buffer=None
+
+@atexit.register
+def stop_voice():
+    global _worker,_buffer
+    if _worker is not None:
+        _worker.kill()
+        _worker.wait()
+        _worker.stdin.close()
+        _worker.stdout.close()
+        _worker=None
+    if _buffer is not None:
+        os.close(_buffer)
+        _buffer=None
+
+def synthesize(text):
+    global _worker,_buffer
+    with _voice_lock:
+        try:
+            if _worker is None or _worker.poll() is not None:
+                stop_voice()
+                _buffer=os.memfd_create('central-speech')
+                path='/proc/self/fd/'+str(_buffer)
+                _worker=subprocess.Popen(['/opt/las-voice/piper/piper','-m',
+                    '/opt/las-voice/en_US-ljspeech-medium.onnx','--json-input',
+                    '--length_scale','0.97','-q','-f',path],stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,pass_fds=(_buffer,))
+            path='/proc/self/fd/'+str(_buffer)
+            job=json.dumps(dict(text=' '.join(text.split()),output_file=path))
+            _worker.stdin.write((job+'\n').encode())
+            _worker.stdin.flush()
+            if not select.select([_worker.stdout],[],[],8)[0] or _worker.stdout.readline().strip()!=path.encode():
+                raise ValueError('Voice worker failed')
+            data=os.pread(_buffer,os.fstat(_buffer).st_size,0)
+            os.ftruncate(_buffer,0)
+            with wave.open(io.BytesIO(data)) as f:
+                if (f.getframerate(),f.getsampwidth(),f.getnchannels())!=(22050,2,1):
+                    raise ValueError('Invalid voice format')
+                return f.readframes(f.getnframes())
+        except Exception:
+            stop_voice()
+            raise
+
+def pronunciation(text):
+    return re.sub(r'\balpha\b','Al-fah',text,flags=re.I)
+
+INTRO=('Twelve Alpha, nineteen oh one.', 'Twelve Alpha, nineteen oh two.')
+FIXED=INTRO+('Central. Ten four.','Central. In service.','Central. Out of service.',
+             'Central. En route.','Central. On scene.','Available.','On scene.',
+             'Out of service.','En route.','Central. Status check logged.',
+             'Go ahead. Full name, then eight digits. Month, day, year.',
+             'Ten nine.', 'Central. Ten nine.')
+_prepared={}
+
+def prepare_voice():
+    # Only synthesize fixed phrases here. Never cache personal or call data.
+    from listen import recognize
+    try:recognize([])
+    except Exception:logging.warning('Speech warmup unavailable')
+    for phrase in FIXED:
+        if phrase not in _prepared:
+            _prepared[phrase]=voice(phrase)
+        time.sleep(.05)
+
 def voice(text):
     """Render mono 16 kHz, 20 ms Opus frames locally."""
     import audioop
     text=radio_words(text)
+    if text in _prepared:return _prepared[text]
+    for intro in INTRO:
+        if text.startswith(intro+' ') and intro in _prepared:
+            return _prepared[intro]+voice(text[len(intro)+1:])
+    text=pronunciation(text)
     try:
-        raw=subprocess.run(['/opt/las-voice/piper/piper','-m','/opt/las-voice/en_US-ljspeech-medium.onnx',
-                            '--output_raw','--length_scale','0.97'],
-                           input=(' '.join(text.split())+'\n').encode(),capture_output=True,check=True,timeout=10).stdout
+        raw=synthesize(text)
         if len(raw)<1000 or len(raw)%2:raise ValueError('Invalid speech output')
         pcm,_=audioop.ratecv(raw,2,1,22050,16000,None)
-    except (OSError,subprocess.SubprocessError,ValueError):
+    except (OSError,subprocess.SubprocessError,ValueError,wave.Error,EOFError,AttributeError):
         logging.warning('Neural voice unavailable, using backup speech')
         wav = subprocess.run(['espeak-ng','-v','en-us+f3','-s','155','--stdout','--stdin'],
                              input=text.encode(),capture_output=True,check=True,timeout=8).stdout
@@ -289,6 +408,7 @@ class Bridge:
         self.confirmations={}
         self.status_pending={}
         self.welfare={}
+        self.clarify={}
         self.conflicts=set()
         self.decoding=set()
         self.audio={}
@@ -465,6 +585,10 @@ class Bridge:
         if code not in ('10-31','10-57'):
             action=dispatch_request(text,float(m.get('confidence',0)))
             if action:code,place=action
+        if code=='unclear' and not claimed and self.mode=='live' and not match and sender in ('admin','dylan.sebesta'):
+            guess=interpret(words) if float(m.get('confidence',0))>=.65 else None
+            if guess and not guess.startswith(('ask-','status-')):code=guess
+            elif guess:place=guess
         if direct and not code.startswith('desk-') and code not in ('10-31','10-57','10-02') and not code.startswith('records-'):return
         level=0 if code in ('10-31','10-57') else 1
         self.queue.put_nowait((level,ts,uuid.uuid4().hex,direct,query,claimed,sender,code,place))
@@ -520,6 +644,20 @@ class Bridge:
         if self.mode=='live' and self.local_status(sender,direct,raw,score,words,confidence,ts,(sid,ts) in self.conflicts):
             self.streams.pop(sid,None)
             return
+        if self.mode=='live' and raw and not self.queue.full():
+            clear,claim=parse_identity(raw)
+            context=self.clarify.get((sender,direct))
+            addressed=clear.startswith('central ') or direct
+            if context and 0<=ts-context[1]<25:
+                addressed=True
+                if context[0]=='ask-record':clear='central check '+clear.removeprefix('central ')
+            if addressed and not claim and not self.confirmations.get((sender,direct),0)>time.monotonic():
+                guess=interpret(clear) if score>=.28 else None
+                if guess and (guess.startswith(('ask-','status-')) or score>=.40):
+                    self.streams.pop(sid,None)
+                    self.clarify.pop((sender,direct),None)
+                    self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,guess,''))
+                    return
         phrase,claimed=parse_identity(words)
         code=command(phrase,confidence)
         action=dispatch_request(phrase,1) if confidence>=.60 and '[unk]' not in phrase else None
@@ -544,8 +682,8 @@ class Bridge:
             return
         if self.mode=='live':
             self.streams.pop(sid,None)
-            if self.queue.full() or not (direct or 'central' in phrase.split()):return
-            if code=='records-preview':
+            if self.queue.full() or not (direct or 'central' in phrase.split() or raw.startswith('central ')):return
+            if code=='records-preview' and ('run' in raw.split() or 'check' in raw.split()):
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'records-person' if 'person' in phrase else 'records-help',''))
             elif not claimed and code in ('10-02','10-36') and confidence>=.60:
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,code,''))
@@ -566,6 +704,12 @@ class Bridge:
         key=(sender,direct)
         pending=self.status_pending.get(key)
         body=raw.removeprefix('central ')
+        if pending and not conflict and not self.confirmations.get(key,0)>time.monotonic() and 0<=ts-pending[1]<=30 and score>=.88:
+            if body in ('yes please','affirmative','that s correct','yes that s right'):
+                self.status_pending.pop(key,None)
+                if not self.queue.full():self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,pending[0],''))
+                return True
+            elif body in ('no','negative','never mind','cancel'):body='cancel status'
         if body in ('confirm status','confirmed status','cancel status','cancelled status'):
             if not pending or ts<pending[1] or ts-pending[1]>30:return False
             if 'cancel' in body:
@@ -584,7 +728,7 @@ class Bridge:
             if not candidate and re.fullmatch(r'(?:central )?(?:(?:show|mark|put) me and service|ten eat)',clear) and status_intent(words)=='10-08':
                 candidate='10-08'
                 conflict=True
-            if not candidate or claim or score<.40:return False
+            if not candidate or claim or score<.25:return False
             if self.confirmations.get(key,0)>time.monotonic() and not raw.startswith('central '):return False
             agreed=status_intent(words)==candidate and confidence>=.65
             addressed=raw.startswith('central ') or raw.endswith(' central')
@@ -630,6 +774,12 @@ class Bridge:
                         logging.warning('Simulation: private test sent to stream origin')
                     continue
                 prompt=(sender,direct)
+                if code in QUESTIONS or (code=='unclear' and not claimed and self.mode=='live' and sender in ('admin','dylan.sebesta')):
+                    if self.mode!='live':continue
+                    kind=code if code in QUESTIONS else place if place in QUESTIONS else 'ask-repeat'
+                    await self.speak(sender,QUESTIONS[kind],direct)
+                    if kind!='ask-repeat':self.clarify[prompt]=(kind,time.time())
+                    continue
                 if code=='welfare-query':
                     await self.speak(sender,'Central. I hear you. Are you safe? Do you need immediate help?',direct)
                     continue
@@ -640,7 +790,7 @@ class Bridge:
                         await self.speak(sender,'Show you '+STATUS_ACTIONS[candidate]+'? Say confirm status or cancel status.',direct)
                         self.status_pending[prompt]=(candidate,time.time())
                     elif code=='status-cancelled':await self.speak(sender,'Status unchanged.',direct)
-                    else:await self.speak(sender,'Repeat confirm status or cancel status.',direct)
+                    else:await self.speak(sender,'Ten nine. Confirm or cancel that status?',direct)
                     continue
                 if code in STATUS_ACTIONS:self.status_pending.pop(prompt,None)
                 if code=='10-99':self.welfare.pop(prompt,None)
@@ -651,13 +801,13 @@ class Bridge:
                 if code.startswith('retry-'):
                     if self.mode=='live' and self.prompts.get(prompt,0)>time.monotonic():
                         reason={'retry-name':'I missed the name.','retry-date':'I missed the birth date.','retry-both':'I could not verify the details.'}[code]
-                        await self.speak(sender,reason+' Repeat the full name and eight digits, month, day, year.',direct)
+                        await self.speak(sender,'Ten nine. '+reason+' Full name and birth date, month, day, year.',direct)
                     continue
                 if code.startswith('records-'):
                     self.prompts.pop(prompt,None)
                     self.confirmations.pop(prompt,None)
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
-                text=res['reply']
+                text=res['reply'].replace('Say again. No action taken.','Ten nine.').replace('Say again using a single ten code.','Ten nine.')
                 if code.startswith('records-') and res.get('pendingCheck') and self.mode=='live' and res.get('live') is True:
                     self.confirmations[prompt]=time.monotonic()+60
                 if code=='records-person' and self.mode=='live' and res.get('live') is True and 'eight digits' in text:
@@ -677,8 +827,8 @@ class Bridge:
                         text.startswith('Simulation only. ') and code in SPOKEN.values()):
                     await self.speak(sender,'Central. Simulation only. '+text.removeprefix('Simulation only. ')+'. No action taken.',direct)
                     continue
-                if code=='10-09' and sender in self.last and time.monotonic()-self.last[sender][0]<60:
-                    text=self.last[sender][1]
+                if code=='10-09' and res.get('live') is True and not claimed:
+                    text=self.last[sender][1] if sender in self.last and time.monotonic()-self.last[sender][0]<60 else 'Which transmission do you need?'
                 if self.mode=='live' and res.get('live') is True:
                     await self.speak(sender,text,direct)
                     if code.startswith('records-'):continue
@@ -704,6 +854,7 @@ class Bridge:
                     self.confirmations.clear()
                     self.status_pending.clear()
                     self.welfare.clear()
+                    self.clarify.clear()
                     while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
                 for row in result['messages']:
@@ -729,6 +880,7 @@ class Bridge:
         if not re.fullmatch('[A-Za-z0-9-]+',network):raise ValueError('invalid network')
         async with websockets.connect('wss://zellowork.io/ws/'+network,ping_interval=12,ping_timeout=10) as self.ws:
             async with asyncio.TaskGroup() as tg:
+                tg.create_task(asyncio.to_thread(prepare_voice))
                 tg.create_task(self.rx())
                 tg.create_task(self.login())
                 tg.create_task(self.radio())

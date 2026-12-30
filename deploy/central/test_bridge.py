@@ -141,8 +141,24 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dispatch_request('Central add note gate secure',.97),('desk-note','gate secure'))
         self.assertIsNone(dispatch_request('Central confirm update',.70))
         self.assertIsNone(dispatch_request('Central close routine call now',.99))
+    def test_conversational(self):
+        from bridge import interpret,QUESTIONS
+        for phrase,code in [('what do you have me showing right now','desk-status'),
+                            ('can you remind me where i am headed','desk-assignment'),
+                            ('mind looking up a plate for me','records-plate'),
+                            ('could you check someone for me','records-person'),
+                            ('i just pulled up to the property','status-offer-10-97'),
+                            ('finished here and ready for another call','status-offer-10-08'),
+                            ('would you repeat that last part','10-09'),
+                            ('ten nine','10-09'),('run a check','ask-record'),
+                            ('i am not on scene',None),('he is available',None)]:
+            self.assertEqual(interpret('central '+phrase),code,phrase)
+        self.assertEqual(QUESTIONS['ask-repeat'],'Ten nine.')
+
     def test_unit_voice(self):
-        from bridge import radio_words
+        from bridge import radio_words, pronunciation
+        self.assertEqual(pronunciation('Twelve Alpha, nineteen oh one.'),'Twelve Al-fah, nineteen oh one.')
+        self.assertEqual(pronunciation('alphabet alpha'),'alphabet Al-fah')
         self.assertEqual(radio_words('one two Alpha one nine zero one, Central. CAD status onscene.'),'Twelve Alpha, nineteen oh one. On scene.')
         self.assertEqual(radio_words('one two Alpha one nine zero two, Central. CAD status oos.'),'Twelve Alpha, nineteen oh two. Out of service.')
         self.assertEqual(radio_words('Plate one two Alpha one nine zero one.'),'Plate one two Alpha one nine zero one.')
