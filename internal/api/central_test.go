@@ -250,7 +250,13 @@ func TestCentralScreen(t *testing.T) {
 	}
 	x.Supervisor = false
 	d.screens = map[string]screenRequest{"test": x}
-	data, _ := json.Marshal(d.screenDestination(s, "test", caller))
+	dest := d.screenDestination(s, "test", caller)
+	screening := dest["destination"].(map[string]any)["transferPlan"].(map[string]any)
+	assistant := screening["transferAssistant"].(map[string]any)
+	if assistant["silenceTimeoutSeconds"] != 30 || assistant["maxDurationSeconds"] != 90 || assistant["assistantHooksInheritEnabled"] != false || screening["fallbackPlan"].(map[string]any)["endCallEnabled"] != false {
+		t.Fatal("screening wait and return policy")
+	}
+	data, _ := json.Marshal(dest)
 	if !strings.Contains(string(data), "warm-transfer-experimental") || d.screenDestination(s, "test", caller)["error"] == nil {
 		t.Fatal("screening")
 	}
