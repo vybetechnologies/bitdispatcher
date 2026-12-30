@@ -465,3 +465,21 @@ class TestRadioLog(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(dispatch_request(text,1),('desk-picture',''))
             self.assertFalse(field_update(text))
         self.assertIsNone(dispatch_request('central give me the picture',.2))
+
+    async def test_priority_one_holds_only_routine_copy(self):
+        from unittest.mock import AsyncMock,Mock
+        import time
+        b=Bridge({'ZELLO_USERNAME':'central','ZELLO_CHANNEL':'Test'})
+        b.mode='live'
+        b.assignments={'officer':'A'}
+        b.speak=AsyncMock()
+        for hold in (True,False):
+            ts=time.time()
+            b.streams[5]=('officer',ts,False)
+            b.captures[5,ts]='A'
+            b.cad=Mock(return_value={'logged':True,'holdCopy':hold,'reply':'Copy'})
+            with patch('bridge.ogg_opus',return_value=b'OggS'):
+                self.assertTrue(await b.capture_update(5,ts,b.streams[5],'walking around the building',1,[]))
+            b.cad.assert_called_once()
+            if hold:b.speak.assert_not_awaited()
+            else:b.speak.assert_awaited_once_with('officer','Copy')

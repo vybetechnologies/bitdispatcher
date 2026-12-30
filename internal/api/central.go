@@ -465,7 +465,7 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 			}
 		}
 	}
-	number, unit, err := s.Eng.CentralIntake(id, n, allow, n.Type == "PATROL" && !n.LocVerified)
+	number, _, err := s.Eng.CentralIntake(id, n, allow, n.Type == "PATROL" && !n.LocVerified)
 	if number != "" && x.CallbackRequested {
 		d.callback(s, number, x)
 	}
@@ -479,18 +479,15 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 		}
 		return "Message logged. Today's message reference is " + number + ". This is not a prior report number. No officer was dispatched. Do not promise delivery or callback timing."
 	}
-	if err == nil && unit != "" {
-		return "A security unit was assigned. Arrival and acknowledgment are not confirmed. Do not give an ETA."
-	}
-	if number != "" && !urgent {
-		assigned := false
-		s.Eng.Read(func(st *cad.State) {
-			if j := st.Incidents[number]; j != nil && j.Status == cad.Active && j.CreatedBy == "Central" {
-				assigned = true
+	if number != "" && !urgent && err == nil {
+		var reply string
+		s.Eng.Read(func(st *cad.State) { reply = centralQueueReply(st, number) })
+		if reply != "" {
+			if strings.Contains(reply, "waiting for assignment") && !d.seen["call-"+id] {
+				d.seen["call-"+id] = true
+				centralNotice(s, "Review phone call "+number)
 			}
-		})
-		if assigned {
-			return "Security assignment recorded. Do not give an ETA."
+			return reply
 		}
 	}
 	if !d.seen["call-"+id] {

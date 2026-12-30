@@ -724,7 +724,7 @@ class Bridge:
             return False
         if not result.get('logged'):return False
         if self.streams.get(sid)==original:self.streams.pop(sid,None)
-        if not result.get('urgent'):
+        if not result.get('urgent') and not result.get('holdCopy'):
             try:await self.speak(sender,result['reply'])
             except Exception:logging.warning('Log acknowledgement unavailable')
         return True

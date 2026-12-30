@@ -76,7 +76,11 @@ func (d *centralDesk) radioUpdate(s *Server, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(409)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"logged": true, "urgent": saved.Urgent, "reply": "Copy, logged " + at.In(radioZone).Format("15 04")})
+	hold := false
+	if !saved.Urgent && !saved.Strain && len(saved.Tags) == 1 && saved.Tags[0] == "update" {
+		s.Eng.Read(func(st *cad.State) { hold = holdRoutineCopy(st, x.Number) })
+	}
+	writeJSON(w, 200, map[string]any{"holdCopy": hold, "logged": true, "urgent": saved.Urgent, "reply": "Copy, logged " + at.In(radioZone).Format("15 04")})
 }
 func (s *Server) radioRoutes() {
 	if s.DataDir != "" {

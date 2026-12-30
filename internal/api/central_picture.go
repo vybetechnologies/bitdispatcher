@@ -47,10 +47,19 @@ func similarities(j, k *cad.Incident) []string {
 	if j.Caller != nil && k.Caller != nil && len(j.Caller.Callback) >= 7 && j.Caller.Callback == k.Caller.Callback {
 		out = append(out, "same callback")
 	}
+	for _, a := range j.Persons {
+		if a.RecordID == "" {
+			continue
+		}
+		if slices.ContainsFunc(k.Persons, func(b cad.Person) bool { return a.RecordID == b.RecordID }) {
+			out = append(out, "same local person record")
+			break
+		}
+	}
 	for _, v := range j.Vehicles {
 		for _, w := range k.Vehicles {
-			if len(v.Plate) >= 4 && strings.EqualFold(v.Plate, w.Plate) {
-				return append(out, "matching plate text")
+			if why := vehicleSimilarity(v, w); why != "" {
+				return append(out, why)
 			}
 		}
 	}
