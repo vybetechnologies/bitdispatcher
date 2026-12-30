@@ -142,7 +142,7 @@ func (d *centralDesk) operationRoutes(s *Server) {
 		}
 		d.Lock()
 		defer d.Unlock()
-		units := s.centralPatrolUnits()
+		units := s.centralDutyUnits()
 		next := map[string]checkRule{}
 		for id, v := range rules {
 			if units[id] == "" || units[id] != v.User {
@@ -197,7 +197,7 @@ func (d *centralDesk) operationRoutes(s *Server) {
 		c := o.Requests[x.Callback]
 		if x.Unit != "" {
 			v := o.Rules[x.Unit]
-			if v.User != "" && s.centralPatrolUnits()[x.Unit] == v.User {
+			if v.User != "" && s.centralDutyUnits()[x.Unit] == v.User {
 				s.Eng.Read(func(st *cad.State) {
 					if u := st.Units[x.Unit]; u != nil && u.Status != cad.OutOfService {
 						phone = v.Phone

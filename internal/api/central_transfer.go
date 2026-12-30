@@ -21,7 +21,7 @@ func (d *centralDesk) screenNumber(s *Server, x screenRequest, origin string) st
 	if target == "" && !x.Supervisor {
 		return ""
 	}
-	units := s.centralPatrolUnits()
+	units := s.centralDutyUnits()
 	var phone string
 	matches := 0
 	for _, u := range s.Auth.List() {

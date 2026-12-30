@@ -10,6 +10,7 @@ type Config = {
   Sites: Site[] | null
 }
 type Desk = {
+  dutyUnits?: Record<string,string>
   patrolUnits: Record<string,string>
   config: Config
   codes: Record<string, string>
@@ -304,7 +305,7 @@ export default function Central() {
           </details>
         </>
       )}
-    {desk && <Operations units={desk.patrolUnits || {}} />}
+    {desk && <Operations units={desk.dutyUnits ?? desk.patrolUnits ?? {}} />}
     </section>
   )
 }
@@ -333,7 +334,7 @@ function Operations({units}:{units:Record<string,string>}) {
  <h3 className="font-semibold text-base">Status checks and calls</h3>
  {failure && <p role="alert" className="text-amber-300">Could not load duty phones. {failure}</p>}
  {!loaded && !failure && <p>Loading duty phones…</p>}
- {loaded && !Object.keys(units).length && <p role="alert">No eligible officers. Assign a patrol unit and field duty to an active user in User Management, then refresh status.</p>}
+ {loaded && !Object.keys(units).length && <p role="alert">No eligible officers. Assign an MDT unit and field duty to an active user in User Management, then refresh status.</p>}
  <p>Enter minutes between radio checks. Zero disables a schedule. Temporary checks override regular checks until the local time shown. Central alerts management after 90 seconds without an update. Save before calling.</p>
  {loaded && Object.entries(units).map(([unit,User])=>{
  const r:Rule=rules[unit]?.User===User?rules[unit]:{User,Every:0,Temporary:0,Until:'',Phone:''}

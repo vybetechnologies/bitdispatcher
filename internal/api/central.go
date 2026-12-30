@@ -67,8 +67,10 @@ func centralSpell(id string) string {
 	}
 	return strings.Join(words, " ")
 }
-func centralAddress(v string) string { return strings.ToUpper(strings.Join(strings.Fields(v), " ")) }
-func (s *Server) centralPatrolUnits() map[string]string {
+func centralAddress(v string) string                    { return strings.ToUpper(strings.Join(strings.Fields(v), " ")) }
+func (s *Server) centralPatrolUnits() map[string]string { return s.centralUnits(true) }
+func (s *Server) centralDutyUnits() map[string]string   { return s.centralUnits(false) }
+func (s *Server) centralUnits(patrolOnly bool) map[string]string {
 	users := s.Auth.List()
 	out := map[string]string{}
 	s.Eng.Read(func(st *cad.State) {
@@ -76,7 +78,7 @@ func (s *Server) centralPatrolUnits() map[string]string {
 			if user.Disabled || user.Demo || user.MDTUnit == "" || !slices.Contains(user.Duties, auth.DutyField) {
 				continue
 			}
-			if u := st.Units[user.MDTUnit]; u != nil && u.Type == "patrol" {
+			if u := st.Units[user.MDTUnit]; u != nil && (u.Type == "patrol" || !patrolOnly && (u.Type == "security-supervisor" || u.Type == "site")) {
 				out[user.MDTUnit] = user.Username
 			}
 		}
@@ -92,6 +94,7 @@ func (s *Server) centralRoutes() {
 		panic("invalid Central codebook")
 	}
 	d.operationRoutes(s)
+	slog.Info("Central duty roster loaded", "eligible", len(s.centralDutyUnits()))
 	file := filepath.Join(s.DataDir, "central.json")
 	if b, err := os.ReadFile(file); err == nil {
 		var c centralConfig
@@ -110,7 +113,7 @@ func (s *Server) centralRoutes() {
 		if len(fallback) >= 4 {
 			suffix = fallback[len(fallback)-4:]
 		}
-		writeJSON(w, 200, map[string]any{"patrolUnits": s.centralPatrolUnits(), "config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
+		writeJSON(w, 200, map[string]any{"dutyUnits": s.centralDutyUnits(), "patrolUnits": s.centralPatrolUnits(), "config": d.config, "codes": d.codes, "greeting": centralGreeting, "radioOnline": time.Since(d.lastRadio) < 15*time.Second, "configured": ready, "preview": d.lastPreview, "speechVerified": time.Since(d.lastSpeech) < 10*time.Minute, "fallback": suffix})
 	})
 	s.handle("PUT /api/admin/central", auth.Admin, func(w http.ResponseWriter, r *http.Request, _ *auth.Session, a cad.Actor) {
 		var c centralConfig

@@ -212,11 +212,25 @@ func TestCentralWarrantSummary(t *testing.T) {
 		t.Fatal("stale warrant")
 	}
 }
+func TestCentralSupervisorRoster(t *testing.T) {
+	_, s, _ := newServer(t)
+	s.LAS = true
+	s.Eng.Read(func(st *cad.State) { st.Settings.UnitTypes = cad.LASSettings().UnitTypes })
+	for _, id := range []string{"12-A-1901", "12-A-1902"} {
+		if s.Auth.Save(id, id, auth.Admin, auth.GeneratePassword(), false) != nil || s.Auth.SetDuties(id, []string{auth.DutyAdmin, auth.DutySupervisor, auth.DutyField}) != nil || s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: id, Type: "security-supervisor", Agency: "LAS"}) != nil || s.Auth.SetMDTUnit(id, id) != nil {
+			t.Fatal("fixture")
+		}
+		if !strings.EqualFold(s.centralDutyUnits()[id], id) || s.centralPatrolUnits()[id] != "" {
+			t.Fatal("supervisor duty eligibility", id)
+		}
+	}
+}
 func TestCentralScreen(t *testing.T) {
 	_, s, _ := newServer(t)
 	s.LAS = true
+	s.Eng.Read(func(st *cad.State) { st.Settings.UnitTypes = cad.LASSettings().UnitTypes })
 	s.DataDir = t.TempDir()
-	if s.Auth.Save("alice", "Alice Smith", auth.Field, auth.GeneratePassword(), false) != nil || s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: "SEC1", Type: "patrol", Agency: "LAS"}) != nil || s.Auth.SetMDTUnit("alice", "SEC1") != nil {
+	if s.Auth.Save("alice", "Alice Smith", auth.Field, auth.GeneratePassword(), false) != nil || s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: "SEC1", Type: "security-supervisor", Agency: "LAS"}) != nil || s.Auth.SetMDTUnit("alice", "SEC1") != nil {
 		t.Fatal("fixture")
 	}
 	d := centralDesk{config: centralConfig{Mode: "live"}, seen: map[string]bool{}, ops: centralOps{Rules: map[string]checkRule{"SEC1": {User: "alice", Phone: "+17015550101"}}, Last: map[string]time.Time{}}}
