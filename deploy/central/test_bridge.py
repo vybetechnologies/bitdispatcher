@@ -427,3 +427,34 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(0<len(f)<1500 for f in frames))
 
 if __name__=='__main__':unittest.main()
+
+class TestRadioLog(unittest.IsolatedAsyncioTestCase):
+    async def test_code_four(self):
+        import time
+        b=Bridge({'ZELLO_USERNAME':'central','ZELLO_CHANNEL':'Test'})
+        b.mode='live'
+        now=time.time()
+        def heard(body,conflict=False):
+            return b.local_status('admin',False,body,1,body,1,now,conflict)
+        self.assertFalse(heard('code four'))
+        b.welfare['admin',False]=now-5
+        for body in ('code four','central code 4'):
+            self.assertTrue(heard(body))
+            self.assertEqual(b.queue.get_nowait()[7],'10-99')
+        self.assertFalse(heard('not code four'))
+        self.assertFalse(heard('code four',True))
+        b.welfare['admin',False]=now-100
+        self.assertFalse(heard('code four'))
+
+    async def test_log_scope(self):
+        from bridge import field_update
+        for text in ('unit two on scene','making contact at the front door','open door on the east side making entry','subject detained','all clear securing the building','dispatch correction on that last east door not west','shots fired','i need backup'):
+            self.assertTrue(field_update(text),text)
+        for text in ('central run person','central my status','central ten eight','code four','code for','central check plate','confirm check'):
+            self.assertFalse(field_update(text),text)
+    @unittest.skipUnless(os.getenv('CENTRAL_AUDIO_TEST'),'linux opus')
+    async def test_ogg(self):
+        from bridge import ogg_opus
+        data=ogg_opus([b'\xf8\xff\xfe']*5)
+        self.assertEqual(data.count(b'OggS'),7)
+        self.assertIn(b'OpusHead',data)

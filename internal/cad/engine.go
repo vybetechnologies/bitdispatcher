@@ -241,6 +241,9 @@ func (e *Engine) write(a Actor, typ string, r refs, data any) (ledger.Event, err
 		}
 	}
 	e.notify(n)
+	if v, ok := data.(statusData); ok && typ == EvUnitStatus && v.PrevIncident != "" && v.PrevIncident != v.Incident {
+		e.draftRadio(v.PrevIncident, r.Unit)
+	}
 	return ev, nil
 }
 

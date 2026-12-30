@@ -30,7 +30,10 @@ func (d *centralDesk) welfare(s *Server, radios map[string]string, receipt strin
 	var rows []map[string]string
 	for sender, id := range radios {
 		r := o.Rules[id]
-		if r.User == "" || r.User != d.config.Accounts[sender] {
+		if r.User == "" {
+			r.User = d.config.Accounts[sender]
+		}
+		if r.User != d.config.Accounts[sender] {
 			continue
 		}
 		var checked, status, anchor time.Time
@@ -43,6 +46,9 @@ func (d *centralDesk) welfare(s *Server, radios map[string]string, receipt strin
 					if em.Unit == id && em.AckedAt.After(anchor) {
 						anchor = em.AckedAt
 					}
+				}
+				if last := st.EntryWatch(id); !last.IsZero() {
+					r = entryRule(r.User, last)
 				}
 				active = true
 			}
@@ -94,6 +100,11 @@ func (d *centralDesk) escalate(s *Server, id string, w welfareRound, now time.Ti
 		return
 	}
 	r := d.ops.Rules[id]
+	s.Eng.Read(func(st *cad.State) {
+		if last := st.EntryWatch(id); !last.IsZero() {
+			r = entryRule(w.User, last)
+		}
+	})
 	if r.User != w.User || fmt.Sprintf("welfare-%s-%d", id, r.due(now, w.Checked, w.Anchor).UnixNano()) != w.Key {
 		return
 	}
@@ -104,4 +115,8 @@ func (d *centralDesk) escalate(s *Server, id string, w welfareRound, now time.Ti
 			go centralNotice(s, "Priority one dispatch needs review "+id+" "+number)
 		}
 	}
+}
+
+func entryRule(user string, last time.Time) checkRule {
+	return checkRule{User: user, Every: 2, Changed: last}
 }

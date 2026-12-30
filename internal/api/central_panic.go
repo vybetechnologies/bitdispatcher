@@ -30,6 +30,12 @@ func centralPanicPages(st *cad.State, radios map[string]string, now time.Time) [
 		if em.Unit == "" || !em.AckedAt.IsZero() || em.Raised.After(now) {
 			continue
 		}
+		if em.ChannelName == "Central radio distress" {
+			if now.Sub(em.Raised) < 4*time.Minute {
+				pages = append([]map[string]string{{"id": "priority-one-distress-" + key, "to": "channel", "text": "Priority one. All officers. Emergency traffic from " + centralSpell(em.Unit) + ". Check CAD immediately."}}, pages...)
+			}
+			continue
+		}
 		if em.ChannelName == cad.MissedChecks {
 			if now.Sub(em.Raised) < 4*time.Minute {
 				pages = append([]map[string]string{{"id": "priority-one-" + key, "to": "channel", "text": "Priority one. All officers, priority one. Officer emergency. " + centralSpell(em.Unit) + ". Three unanswered status checks. Check CAD for assignments and last known location."}}, pages...)

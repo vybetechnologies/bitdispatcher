@@ -1,4 +1,4 @@
-"""LAS Central • Zello Work channel connector. No stored radio audio."""
+"""LAS Central • Zello Work channel connector. Assigned officer clips retained by CAD."""
 import asyncio
 import base64
 import ctypes as ct
@@ -74,7 +74,7 @@ def parse_identity(transcript):
         digits=''.join(str(DIGITS.index(v)) for v in parts)
     return 'central '+m[5], '12-'+chr(65+ALPHABET.index(m[2]))+'-'+digits
 
-PREVIEW_GRAMMAR=['[unk]','central radio check','central my status','central unit status',
+PREVIEW_GRAMMAR=['code four','central code four','[unk]','central radio check','central my status','central unit status',
                  'central what is my status','central status','central my assignment',
                  'central read back my assignment','central what is my assignment',
                  'central correct time','central what time is it','central ten four',
@@ -413,6 +413,45 @@ def voice(text):
     finally:
         lib.opus_encoder_destroy(enc)
 
+
+def ogg_opus(packets):
+    """Wrap original mono packets with Ogg checksums and 48 kHz granules."""
+    opus=ct.CDLL('libopus.so.0')
+    samples=opus.opus_packet_get_nb_samples
+    samples.argtypes=[ct.c_char_p,ct.c_int,ct.c_int]
+    serial=uuid.uuid4().int & 0xffffffff
+    table=[]
+    for i in range(256):
+        x=i<<24
+        for _ in range(8):
+            x=((x<<1)^(0x04c11db7 if x&0x80000000 else 0))&0xffffffff
+        table.append(x)
+    out=bytearray()
+    pos=0
+    def page(data,seq,flag):
+        segments=bytes([255]*(len(data)//255)+[len(data)%255])
+        buf=bytearray(struct.pack('<4sBBQIIIB',b'OggS',0,flag,pos,serial,seq,0,len(segments))+segments+data)
+        crc=0
+        for byte in buf:
+            crc=((crc<<8)&0xffffffff)^table[(crc>>24)^byte]
+        struct.pack_into('<I',buf,22,crc)
+        out.extend(buf)
+    page(b'OpusHead'+struct.pack('<BBHIhB',1,1,0,16000,0,0),0,2)
+    page(b'OpusTags'+struct.pack('<I',3)+b'LAS'+struct.pack('<I',0),1,0)
+    for i,p in enumerate(packets):
+        n=samples(p,len(p),48000)
+        if n<=0:raise ValueError('Invalid Opus packet')
+        pos+=n
+        page(p,i+2,4 if i==len(packets)-1 else 0)
+    return bytes(out)
+
+def field_update(raw):
+    body=' '.join(re.findall('[a-z0-9]+',raw.lower())).removeprefix('central ')
+    if not body or re.search(r'\b(run|check|records?|plate|licen[sc]e|date of birth|birth date|born|d o b|dob|social security|warrants?|confirm|cancel|code four|code 4|code for|code fore|radio test|my status|my assignment|repeat|copy|all good|i am okay|i m okay|i am safe|i m safe|i m good|i am good|everything is okay|help me|not okay|can t breathe)\b',body):return False
+    if re.search(r'\b(shots?|gunfire|weapons?|armed subject|officer down|need (?:immediate )?back ?up|send back ?up|requesting back ?up|making entry|on scene|all clear|correction|cleared|clear of|back in service)\b',body):return True
+    if panic_code(raw) or status_intent(raw) or re.match(r'^(?:ten |10|show me|mark me|where|what|who|can you|dispatch a|affirmative|negative|yes|no$)',body):return False
+    return command('central '+body,1) in (None,'unclear') and not dispatch_request('central '+body,1)
+
 class Bridge:
     def __init__(self,env):
         self.env=env
@@ -431,6 +470,8 @@ class Bridge:
         self.audio={}
         self.local_tasks=set()
         self.streams={}
+        self.assignments={}
+        self.captures={}
         self.sent={}
         self.panic_queue=asyncio.Queue()
         self.civil=set()
@@ -563,13 +604,16 @@ class Bridge:
                 self.streams[sid]=(m['username'],time.time(),True)
             if sid in self.streams and self.mode in ('shadow','live'):
                 logging.info('Inbound audio stream')
-                if (m.get('codec')=='opus' and (self.streams[sid][0] in ('admin','dylan.sebesta') or self.streams[sid][0] in self.civil)
+                if (m.get('codec')=='opus' and (self.streams[sid][0] in self.assignments or self.streams[sid][0] in ('admin','dylan.sebesta') or self.streams[sid][0] in self.civil)
                         and len(self.audio)<4):
                     self.audio[sid]=[]
+                    sender,ts,direct=self.streams[sid]
+                    if not direct and not m.get("for") and self.assignments.get(sender) and sender not in self.civil:
+                        self.captures[sid,ts]=self.assignments[sender]
         if cmd=='on_stream_stop' and sid in self.streams and self.mode in ('shadow','live'):
             sender,ts,direct=self.streams[sid]
             frames=self.audio.pop(sid,None)
-            if frames and len(self.local_tasks)<2:
+            if frames and len(self.local_tasks)<4:
                 self.decoding.add((sid,ts))
                 task=asyncio.create_task(self.listen(sid,ts,frames))
                 task.add_done_callback(lambda _,key=(sid,ts):self.decoding.discard(key))
@@ -610,6 +654,7 @@ class Bridge:
             self.audio.pop(sid,None)
             self.panic(sender,direct,ts,panic_code(text))
             return
+        if (sid,ts) in self.captures and (sid in self.audio or (sid,ts) in self.decoding):return
         if self.mode=='live' and (sid in self.audio or (sid,ts) in self.decoding):
             if command(text,float(m.get('confidence',0))) in (None,'unclear') or 'confirm status' in text.lower() or 'cancel status' in text.lower():
                 return
@@ -650,10 +695,38 @@ class Bridge:
         sid,seq=struct.unpack_from('!II',packet,1)
         if sid not in self.audio:return
         frames=self.audio[sid]
-        if len(frames)>=800 or (frames and seq!=frames[-1][0]+1):
+        if len(frames)>=(6000 if (sid,self.streams[sid][1]) in self.captures else 800) or (frames and seq!=frames[-1][0]+1):
             self.audio.pop(sid,None)
             return
         frames.append((seq,packet[9:]))
+
+
+    async def capture_update(self,sid,ts,original,raw,score,packets):
+        sender,_,direct=original
+        number=self.captures.get((sid,ts),'')
+        if (not number or direct or self.mode!='live' or self.assignments.get(sender)!=number
+                or sender in self.civil or self.streams.get(sid)!=original or time.time()-ts>145
+                or self.confirmations.get((sender,direct),0)>time.monotonic()
+                or self.prompts.get((sender,direct),0)>time.monotonic() or record_request(raw,1) or not field_update(raw)):
+            return False
+        try:
+            clip=await asyncio.to_thread(ogg_opus,packets)
+        except Exception:
+            logging.warning('Radio clip unavailable')
+            clip=b''
+        try:
+            result=await asyncio.to_thread(self.cad,'update',dict(Sender=sender,ID=uuid.uuid4().hex,
+                Number=number,At=int(ts*1000),Transcript=raw,Confidence=score,
+                Audio=base64.b64encode(clip).decode() if len(clip)<3600000 else ''))
+        except Exception:
+            logging.error('CAD radio logging unavailable')
+            return False
+        if not result.get('logged'):return False
+        if self.streams.get(sid)==original:self.streams.pop(sid,None)
+        if not result.get('urgent'):
+            try:await self.speak(sender,result['reply'])
+            except Exception:logging.warning('Log acknowledgement unavailable')
+        return True
 
     async def listen(self,sid,ts,frames):
         # A constrained transcript alone never authorizes a status change.
@@ -673,6 +746,7 @@ class Bridge:
                 if (not record and self.confirmations.get((original[0],original[2]),0)>time.monotonic()
                         and (not raw or re.match(r'^(?:central )?(?:confer|confirm|cancel|check)',raw))):
                     record=('retry-confirm',{})
+                if not record and (sid,ts) in self.captures and await self.capture_update(sid,ts,original,raw,score,packets):return
                 if original[2] and not raw.startswith('central ') and not status_intent(raw):raw='central '+raw
                 if not record and raw.startswith('central ') and score>=.45:
                     draft=record_request(raw,1)
@@ -765,6 +839,11 @@ class Bridge:
         key=(sender,direct)
         pending=self.status_pending.get(key)
         body=raw.removeprefix('central ')
+        if body in ('code four','code 4','code for','code fore') and 0<=ts-self.welfare.get(key,0)<90:
+            if conflict or self.queue.full():return False
+            verified=(score>=.85 and body in ('code four','code 4')) or (score>=.80 and words.removeprefix('central ')=='code four' and confidence>=.95)
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'10-99' if verified else 'status-offer-10-99',''))
+            return True
         if pending and not conflict and not self.confirmations.get(key,0)>time.monotonic() and 0<=ts-pending[1]<=30 and score>=.88:
             if body in ('yes please','affirmative','that s correct','yes that s right'):
                 self.status_pending.pop(key,None)
@@ -854,7 +933,7 @@ class Bridge:
                     else:await self.speak(sender,'Ten nine. Confirm or cancel that status?',direct)
                     continue
                 if code in STATUS_ACTIONS:self.status_pending.pop(prompt,None)
-                if code=='10-99':self.welfare.pop(prompt,None)
+
                 if code=='retry-confirm':
                     if self.mode=='live' and self.confirmations.get(prompt,0)>time.monotonic():
                         await self.speak(sender,'Check pending. Say confirm check, or cancel check.',direct)
@@ -868,6 +947,7 @@ class Bridge:
                     self.prompts.pop(prompt,None)
                     self.confirmations.pop(prompt,None)
                 res=await asyncio.to_thread(self.cad,'radio',dict(ID=key,Direct=direct,Query=query,Claimed=claimed,Sender=sender,At=int(ts),Code=code,Place=place))
+                if code=='10-99' and res.get('live'):self.welfare.pop(prompt,None)
                 text=res['reply'].replace('Say again. No action taken.','Ten nine.').replace('Say again using a single ten code.','Ten nine.')
                 if code.startswith('records-') and res.get('pendingCheck') and self.mode=='live' and res.get('live') is True:
                     self.confirmations[prompt]=time.monotonic()+60
@@ -901,7 +981,8 @@ class Bridge:
         while True:
             await self.online.wait()
             now=time.monotonic()
-            self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<50}
+            self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<(150 if (k,v[1]) in self.captures else 50)}
+            self.captures={k:n for k,n in self.captures.items() if k[0] in self.streams and self.streams[k[0]][1]==k[1]}
             self.conflicts={(sid,ts) for sid,ts in self.conflicts if sid in self.streams and self.streams[sid][1]==ts}
             self.audio={k:v for k,v in self.audio.items() if k in self.streams and self.mode in ("shadow","live")}
             self.text_seen={k:v for k,v in self.text_seen.items() if now-v<600}
@@ -920,10 +1001,11 @@ class Bridge:
                     self.clarify.clear()
                     while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
+                self.assignments=result.get('assignments',{})
                 self.civil=set(result.get('civil',[]))
                 for row in result['messages']:
                     if self.mode!='live' or row['id'] in self.sent:continue
-                    broadcast=row['id'].startswith('priority-one-welfare-') and row['to']=='channel'
+                    broadcast=row['id'].startswith(('priority-one-welfare-','priority-one-distress-')) and row['to']=='channel'
                     try:
                         if broadcast:await self.speak(row['to'],row['text'],broadcast=True)
                         else:await self.speak(row['to'],row['text'])

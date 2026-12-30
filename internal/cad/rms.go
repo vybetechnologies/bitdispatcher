@@ -582,6 +582,9 @@ type rptStatus struct {
 func (e *Engine) SaveReport(a Actor, r RMSReport) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.saveReportLocked(a, r)
+}
+func (e *Engine) saveReportLocked(a Actor, r RMSReport) (string, error) {
 	now := e.now()
 	if r.Number == "" {
 		key := fmt.Sprintf("%s|%02d", e.sitePrefix, now.Year()%100)

@@ -197,6 +197,8 @@ func (s *Server) centralRoutes() {
 			h(w, r)
 		}
 	}
+	s.radioRoutes()
+	s.mux.HandleFunc("POST /api/central/update", protect(radio, func(w http.ResponseWriter, r *http.Request) { d.radioUpdate(s, w, r) }))
 	s.mux.HandleFunc("POST /api/central/vapi", protect(phone, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Message struct {
@@ -325,6 +327,7 @@ func (s *Server) centralRoutes() {
 			return
 		}
 		d.lastRadio = time.Now()
+		assignments := map[string]string{}
 		messages := []map[string]string{}
 		if d.config.Mode == "live" {
 			radios := map[string]string{}
@@ -335,7 +338,17 @@ func (s *Server) centralRoutes() {
 				}
 			}
 			checks := d.welfare(s, radios, x.Delivered, time.Now())
-			s.Eng.Read(func(st *cad.State) { messages = append(messages, centralPanicPages(st, radios, time.Now())...) })
+			s.Eng.Read(func(st *cad.State) {
+				for sender, id := range radios {
+					if d.civilOwner(sender) == "" {
+						assignments[sender] = ""
+						if u := st.Units[id]; u != nil {
+							assignments[sender] = u.Incident
+						}
+					}
+				}
+				messages = append(messages, centralPanicPages(st, radios, time.Now())...)
+			})
 			messages = append(messages, checks...)
 			for sender, name := range d.config.Accounts {
 				id := s.Auth.MDTUnitFor(name)
@@ -344,7 +357,7 @@ func (s *Server) centralRoutes() {
 				}
 				s.Eng.Read(func(st *cad.State) {
 					u := st.Units[id]
-					if u == nil || u.Emergency != "" || u.Status != cad.Dispatched {
+					if u == nil || u.Emergency != "" || radios[sender] != id {
 						return
 					}
 					j := st.Incidents[u.Incident]
@@ -352,7 +365,7 @@ func (s *Server) centralRoutes() {
 						return
 					}
 					for _, a := range j.Units {
-						if a.Unit != id || !a.Cleared.IsZero() || !a.Acked.IsZero() {
+						if a.Unit != id || !a.Cleared.IsZero() {
 							continue
 						}
 						age := time.Since(a.Dispatched)
@@ -360,6 +373,14 @@ func (s *Server) centralRoutes() {
 							continue
 						}
 						key := fmt.Sprintf("%s-%s-%d", id, j.Number, a.Dispatched.UnixNano())
+						if age <= 90*time.Second {
+							if note := radioWarnings(st, j); note != "" {
+								messages = append(messages, map[string]string{"id": "warnings-" + key, "to": sender, "text": centralSpell(id) + ". " + note + " Review CAD before contact."})
+							}
+						}
+						if !a.Acked.IsZero() || u.Status != cad.Dispatched {
+							continue
+						}
 						if age > 90*time.Second {
 							if !d.seen[key] {
 								d.seen[key] = true
@@ -373,7 +394,7 @@ func (s *Server) centralRoutes() {
 			}
 		}
 		civil := d.civilAnnouncements(s, &messages)
-		writeJSON(w, 200, map[string]any{"messages": messages, "mode": d.config.Mode, "civil": civil})
+		writeJSON(w, 200, map[string]any{"messages": messages, "mode": d.config.Mode, "civil": civil, "assignments": assignments})
 	}))
 }
 

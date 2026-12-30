@@ -1,3 +1,4 @@
+import { SiteReports } from '../RadioLog'
 import { useEffect, useMemo, useState } from 'react'
 import BitVoiceRecords from './BitVoiceRecords'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -298,6 +299,7 @@ export default function Reports({ view }: { view: View }) {
         </div>
       )}
       <Drill drill={drill} onClose={() => setDrill(null)} />
+      <SiteReports {...range} />
       <BitVoiceRecords view={view} from={from} to={to} />
     </Page>
   )

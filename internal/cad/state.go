@@ -96,8 +96,9 @@ type incidentChanged struct {
 }
 
 type noteData struct {
-	Text     string `json:"text"`
-	Priority bool   `json:"priority,omitempty"`
+	Radio    *RadioEntry `json:"radio,omitempty"`
+	Text     string      `json:"text"`
+	Priority bool        `json:"priority,omitempty"`
 }
 
 type dispatchData struct {
@@ -141,6 +142,7 @@ type actionData struct {
 
 // State is everything bitdispatcher knows, rebuilt from the ledger.
 type State struct {
+	RadioLog         map[string][]RadioEntry     `json:"-"`
 	CitationOffenses map[string]*CitationOffense `json:"citationOffenses,omitempty"`
 	Citations        map[string]*Citation        `json:"citations,omitempty"`
 	clientCommands   map[string]OfflineCommandResult
@@ -516,6 +518,15 @@ func (s *State) applyCore(e ledger.Event) error {
 		}
 		if in, ok := s.Incidents[e.Incident]; ok {
 			kind := "note"
+			if v.Radio != nil {
+				kind = "radio"
+				if s.RadioLog == nil {
+					s.RadioLog = map[string][]RadioEntry{}
+				}
+				rows := append(s.RadioLog[e.Incident], *v.Radio)
+				slices.SortStableFunc(rows, func(a, b RadioEntry) int { return a.At.Compare(b.At) })
+				s.RadioLog[e.Incident] = rows
+			}
 			if v.Priority {
 				kind = "priority-note"
 			}

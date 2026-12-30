@@ -1,3 +1,4 @@
+import { RadioLog } from '../RadioLog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IncidentFiles from '../Files'
 import ReplayDialog from './Replay'
@@ -420,6 +421,7 @@ function Timeline({ inc, now }: { inc: Incident; now: number }) {
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Timeline">
       <div className="panel-head -mx-2 border-t">
         <FileText size={12} aria-hidden /> Narrative and timeline <span className="font-mono text-slate-500">{inc.timeline.length}</span>
+        {me && ['dispatcher','supervisor','admin'].includes(me.role) && <RadioLog key={inc.number} number={inc.number} version={inc.timeline.length}/>}
       </div>
       <ol className="min-h-0 flex-1 space-y-0.5 overflow-y-auto py-1 text-xs">
         {inc.timeline.map((t) => (

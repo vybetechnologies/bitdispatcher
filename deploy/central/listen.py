@@ -41,7 +41,7 @@ def recognize(frames,grammar=None,cues=None):
             samples = bytearray()
             for packet in frames:
                 n = decode(decoder,packet,len(packet),pcm,1920,0)
-                if n<=0 or len(samples)+2*n>480000:
+                if n<=0 or len(samples)+2*n>3840000:
                     return '',0
                 samples.extend(pcm.raw[:2*n])
             if bind(vosk,'vosk_recognizer_accept_waveform',num,ptr,data,num)(rec,bytes(samples),len(samples))<0:
