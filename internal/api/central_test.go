@@ -141,6 +141,9 @@ func TestCentralCheck(t *testing.T) {
 	if msg := d.dispatchRequest(s, "radio", "SEC1", "note", "desk-note", "gate secure"); !strings.Contains(msg, "confirm update") {
 		t.Fatal(msg)
 	}
+	if msg := d.dispatchRequest(s, "radio", "SEC1", "picture", "desk-picture", ""); !strings.Contains(msg, "Priority") {
+		t.Fatal(msg)
+	}
 	if msg := d.dispatchRequest(s, "radio", "SEC1", "yes", "desk-confirm", ""); !strings.Contains(msg, "Note saved") {
 		t.Fatal(msg)
 	}

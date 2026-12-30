@@ -198,6 +198,8 @@ func (s *Server) centralRoutes() {
 		}
 	}
 	s.radioRoutes()
+	s.pictureRoute()
+	s.phraseRoute()
 	s.mux.HandleFunc("POST /api/central/update", protect(radio, func(w http.ResponseWriter, r *http.Request) { d.radioUpdate(s, w, r) }))
 	s.mux.HandleFunc("POST /api/central/vapi", protect(phone, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -368,6 +370,7 @@ func (s *Server) centralRoutes() {
 						if a.Unit != id || !a.Cleared.IsZero() {
 							continue
 						}
+						messages = append(messages, linkedNotices(st, j, sender, a.Dispatched, time.Now())...)
 						age := time.Since(a.Dispatched)
 						if age < 0 || age > 3*time.Minute {
 							continue

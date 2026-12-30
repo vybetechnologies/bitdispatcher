@@ -1,3 +1,4 @@
+import {CentralPicture} from './CentralPicture'
 import {useEffect,useState} from 'react'
 import {api,errText} from './api'
 import {Modal} from './ui'
@@ -5,7 +6,7 @@ import {toast} from 'sonner'
 
 type Row={ID:string;At:string;Unit:string;Transcript:string;Summary:string;Tags:string[];Correction:string;Audio:boolean;Source:string;Confidence:number}
 type Log={rows:Row[];client:string}
-export function RadioLog({number,version}:{number:string;version:number}){
+export function RadioLog({number,version,manage}:{manage:boolean;number:string;version:number}){
  const [open,show]=useState(false)
  const [data,set]=useState<Log>()
  const [query,find]=useState('')
@@ -19,9 +20,10 @@ export function RadioLog({number,version}:{number:string;version:number}){
  },[open,path,version])
  const rows=data?.rows||[]
  return <>
- <button type="button" className="btn ml-auto h-7 text-xs" onClick={()=>show(true)}>Radio log</button>
+ <button type="button" className="btn ml-auto h-7 text-xs" onClick={()=>show(true)}>Picture & radio log</button>
  {open&&<Modal open wide title={'Radio log · '+number} onClose={()=>show(false)}>
  <div className="space-y-3 text-sm">
+ <CentralPicture number={number} manage={manage}/>
  <input className="input" type="search" placeholder="Search words, tags or unit" aria-label="Search radio log" value={query} onChange={e=>find(e.target.value)}/>
  {error&&<p role="alert">{error}</p>}
  {data&&<details className="panel p-3"><summary className="cursor-pointer">Client summary · review before sharing</summary>

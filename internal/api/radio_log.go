@@ -42,7 +42,7 @@ func (d *centralDesk) radioUpdate(s *Server, w http.ResponseWriter, r *http.Requ
 		At                                      int64
 		Confidence                              float64
 		Audio                                   []byte
-		Direct                                  bool
+		Direct, Strain                          bool
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 5<<20)).Decode(&x) != nil || x.Direct || x.Channel == "" || x.Channel != d.config.Channel || !clipID.MatchString(x.ID) || x.Number == "" || strings.TrimSpace(x.Transcript) == "" || len(x.Transcript) > 16000 || x.Confidence < 0 || x.Confidence > 1 || len(x.Audio) > 0 && !strings.HasPrefix(string(x.Audio), "OggS") {
 		w.WriteHeader(400)
@@ -55,7 +55,7 @@ func (d *centralDesk) radioUpdate(s *Server, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(403)
 		return
 	}
-	row := cad.RadioEntry{Unit: id, Officer: user, At: at, ID: x.ID, Transcript: x.Transcript, Confidence: x.Confidence, Source: "LAS Dispatch"}
+	row := cad.RadioEntry{Unit: id, Officer: user, At: at, ID: x.ID, Transcript: x.Transcript, Confidence: x.Confidence, Source: "LAS Dispatch", Strain: x.Strain}
 	path := filepath.Join(s.clipDir(), x.ID+".ogg")
 	if len(x.Audio) > 0 && s.DataDir != "" && os.MkdirAll(s.clipDir(), 0700) == nil {
 		if f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); e == nil {

@@ -15,7 +15,7 @@ type RadioEntry struct {
 	At                                                         time.Time
 	Confidence                                                 float64
 	Tags                                                       []string
-	Audio                                                      bool
+	Audio, Strain                                              bool
 	Urgent                                                     bool
 }
 
@@ -126,6 +126,9 @@ func (e *Engine) LogRadio(number string, r RadioEntry) (RadioEntry, error) {
 		return RadioEntry{}, fmt.Errorf("not assigned at transmission")
 	}
 	r.classify()
+	if r.Strain {
+		r.Tags = append(r.Tags, "pace and volume cue")
+	}
 	if slices.Contains(r.Tags, "correction") {
 		for _, prev := range e.st.RadioLog[number] {
 			if prev.Officer == r.Officer && prev.Unit == r.Unit && !prev.At.After(r.At) {

@@ -89,6 +89,7 @@ PREVIEW_GRAMMAR.extend([prefix+phrase for phrase in STATUS_PHRASES if not any(c.
 def dispatch_request(words,confidence):
     if not .90<=confidence<=1:return None
     phrase=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+    if phrase in ('central give me the picture','central give me the incident picture','central what s the picture','central brief me','central situation update'):return 'desk-picture',''
     actions={'central status':'desk-status','central what is my status':'desk-status',
              'central what is my assignment':'desk-assignment','central my status':'desk-status','central unit status':'desk-status',
              'central my assignment':'desk-assignment','central read back my assignment':'desk-assignment',
@@ -701,7 +702,7 @@ class Bridge:
         frames.append((seq,packet[9:]))
 
 
-    async def capture_update(self,sid,ts,original,raw,score,packets):
+    async def capture_update(self,sid,ts,original,raw,score,packets,strain=False):
         sender,_,direct=original
         number=self.captures.get((sid,ts),'')
         if (not number or direct or self.mode!='live' or self.assignments.get(sender)!=number
@@ -716,7 +717,7 @@ class Bridge:
             clip=b''
         try:
             result=await asyncio.to_thread(self.cad,'update',dict(Sender=sender,ID=uuid.uuid4().hex,
-                Number=number,At=int(ts*1000),Transcript=raw,Confidence=score,
+                Number=number,At=int(ts*1000),Transcript=raw,Confidence=score,Strain=strain,
                 Audio=base64.b64encode(clip).decode() if len(clip)<3600000 else ''))
         except Exception:
             logging.error('CAD radio logging unavailable')
@@ -742,11 +743,16 @@ class Bridge:
                 # Decode the authenticated audio stream itself, never an unrelated
                 # transcript. A separate confirmation is required for each lookup.
                 raw,score=await asyncio.to_thread(recognize,packets,None,cues)
+                if (score>=.65 and dispatch_request(raw,1)==('desk-picture','') and self.streams.get(sid)==original
+                        and (sid,ts) not in self.conflicts and not self.queue.full()):
+                    self.streams.pop(sid,None)
+                    self.queue.put_nowait((1,ts,uuid.uuid4().hex,original[2],{},'',original[0],'desk-picture',''))
+                    return
                 record=self.followup(original[0],original[2],raw,score)
                 if (not record and self.confirmations.get((original[0],original[2]),0)>time.monotonic()
                         and (not raw or re.match(r'^(?:central )?(?:confer|confirm|cancel|check)',raw))):
                     record=('retry-confirm',{})
-                if not record and (sid,ts) in self.captures and await self.capture_update(sid,ts,original,raw,score,packets):return
+                if not record and (sid,ts) in self.captures and await self.capture_update(sid,ts,original,raw,score,packets,cues.get("strain",False)):return
                 if original[2] and not raw.startswith('central ') and not status_intent(raw):raw='central '+raw
                 if not record and raw.startswith('central ') and score>=.45:
                     draft=record_request(raw,1)

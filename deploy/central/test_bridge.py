@@ -458,3 +458,10 @@ class TestRadioLog(unittest.IsolatedAsyncioTestCase):
         data=ogg_opus([b'\xf8\xff\xfe']*5)
         self.assertEqual(data.count(b'OggS'),7)
         self.assertIn(b'OpusHead',data)
+
+    async def test_picture(self):
+        from bridge import dispatch_request,field_update
+        for text in ('central give me the picture','central brief me'):
+            self.assertEqual(dispatch_request(text,1),('desk-picture',''))
+            self.assertFalse(field_update(text))
+        self.assertIsNone(dispatch_request('central give me the picture',.2))

@@ -96,6 +96,9 @@ type incidentChanged struct {
 }
 
 type noteData struct {
+	Brief    bool        `json:"brief,omitempty"`
+	Related  string      `json:"related,omitempty"`
+	Unlink   bool        `json:"unlink,omitempty"`
 	Radio    *RadioEntry `json:"radio,omitempty"`
 	Text     string      `json:"text"`
 	Priority bool        `json:"priority,omitempty"`
@@ -142,6 +145,7 @@ type actionData struct {
 
 // State is everything bitdispatcher knows, rebuilt from the ledger.
 type State struct {
+	IncidentLinks    map[string]map[string]bool  `json:"-"`
 	RadioLog         map[string][]RadioEntry     `json:"-"`
 	CitationOffenses map[string]*CitationOffense `json:"citationOffenses,omitempty"`
 	Citations        map[string]*Citation        `json:"citations,omitempty"`
@@ -518,6 +522,30 @@ func (s *State) applyCore(e ledger.Event) error {
 		}
 		if in, ok := s.Incidents[e.Incident]; ok {
 			kind := "note"
+			if v.Related != "" {
+				kind = "incident-link"
+				if v.Unlink {
+					kind = "incident-unlink"
+				}
+				if other := s.Incidents[v.Related]; other != nil {
+					if s.IncidentLinks == nil {
+						s.IncidentLinks = map[string]map[string]bool{}
+					}
+					for _, pair := range [][2]string{{e.Incident, v.Related}, {v.Related, e.Incident}} {
+						from, to := pair[0], pair[1]
+						if v.Unlink {
+							delete(s.IncidentLinks[from], to)
+						} else {
+							if s.IncidentLinks[from] == nil {
+								s.IncidentLinks[from] = map[string]bool{}
+							}
+							s.IncidentLinks[from][to] = true
+						}
+					}
+					other.Timeline = append(other.Timeline, Entry{Seq: e.Seq, At: e.At, Actor: e.Actor, Kind: kind, Text: v.Text})
+					other.Updated = e.At
+				}
+			}
 			if v.Radio != nil {
 				kind = "radio"
 				if s.RadioLog == nil {
@@ -531,7 +559,9 @@ func (s *State) applyCore(e ledger.Event) error {
 				kind = "priority-note"
 			}
 			in.Timeline = append(in.Timeline, Entry{Seq: e.Seq, At: e.At, Actor: e.Actor, Kind: kind, Text: v.Text, Priority: v.Priority})
-			in.Updated = e.At
+			if !v.Brief {
+				in.Updated = e.At
+			}
 		}
 	case EvIncDispatch:
 		v, err := decode[dispatchData](e)

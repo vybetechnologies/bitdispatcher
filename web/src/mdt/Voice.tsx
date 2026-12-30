@@ -1,3 +1,4 @@
+import {PhraseRehearsal} from '../CentralPicture'
 import {recordDetailsAnnouncement} from '../records/RecordDetails'
 import { useEffect, useRef, useState } from 'react'
 import { Volume2, VolumeX, RotateCcw, Info } from 'lucide-react'
@@ -173,7 +174,7 @@ export default function MdtVoice({ m, messages, weather = [],lookupCaution,fbiCa
     <button className="btn h-9" aria-expanded={settings} onClick={()=>setSettings(v=>!v)}>Voice settings</button>
     {(!supported||error)&&<span role="status" title={error||'Speech is unavailable in this browser.'} className="mdt-voice-status"><Info size={15}/><span className="sr-only">{error||'Speech is unavailable in this browser.'}</span></span>}
     {enabled&&!connected&&<span role="status" title="Live call announcements paused · reconnecting" className="mdt-voice-status"><Info size={15}/><span className="sr-only">Live call announcements paused · reconnecting</span></span>}
-    <Modal open={settings} onClose={()=>setSettings(false)} title="Voice settings"><div className="flex flex-col gap-4 text-sm">
+    <Modal open={settings} onClose={()=>setSettings(false)} title="Voice settings"><div className="flex flex-col gap-4 text-sm"><PhraseRehearsal/>
       {(!supported||error)&&<p role="status" className="text-amber-200">{error||'Speech is unavailable in this browser.'}</p>}
       {enabled&&!connected&&<p role="status" className="text-amber-200">Live call announcements paused · reconnecting</p>}
       <label>Device voice <select className="input" value={voice} onChange={e=>setVoice(e.target.value)}><option value="">Default local English voice</option>{voices.map(v=><option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}</select></label>

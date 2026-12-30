@@ -30,6 +30,12 @@ func (d *centralDesk) dispatchRequest(s *Server, sender, unit, id, cmd, text str
 		return unavailable
 	}
 	d.seen["dispatch-"+id] = true
+	if cmd == "desk-picture" {
+		if d.config.Mode != "live" || s.centralDutyUnits()[unit] != user {
+			return unavailable
+		}
+		return s.radioPicture(unit, id)
+	}
 	if d.updates == nil {
 		d.updates = map[string]dispatchUpdate{}
 	}
