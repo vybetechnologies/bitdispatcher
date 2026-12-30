@@ -36,6 +36,7 @@ type centralConfig struct {
 }
 type centralDesk struct {
 	sync.Mutex
+	ops         centralOps
 	updates     map[string]dispatchUpdate
 	checks      map[string]radioCheck
 	config      centralConfig
@@ -89,6 +90,7 @@ func (s *Server) centralRoutes() {
 	if json.Unmarshal(centralBook, &d.codes) != nil {
 		panic("invalid Central codebook")
 	}
+	d.operationRoutes(s)
 	file := filepath.Join(s.DataDir, "central.json")
 	if b, err := os.ReadFile(file); err == nil {
 		var c centralConfig
@@ -178,7 +180,7 @@ func (s *Server) centralRoutes() {
 			d.Lock()
 			defer d.Unlock()
 			if d.config.Mode != "shadow" && d.config.Mode != "live" {
-				fail(w, 503, "Central offline. Transfer to staff.")
+				fail(w, 503, "Central offline. Explain the limitation clearly.")
 				return
 			}
 			h(w, r)
@@ -187,7 +189,10 @@ func (s *Server) centralRoutes() {
 	s.mux.HandleFunc("POST /api/central/vapi", protect(phone, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Message struct {
-				Call         struct{ ID string }
+				Call struct {
+					ID       string
+					Customer struct{ Number string }
+				}
 				ToolCallList []struct {
 					ID       string
 					Function struct {
@@ -212,8 +217,9 @@ func (s *Server) centralRoutes() {
 		if json.Unmarshal(raw, &encoded) == nil {
 			raw = []byte(encoded)
 		}
-		result := "Transfer to staff immediately. Do not promise dispatch."
+		result := "CAD unavailable. Do not promise dispatch."
 		if t.Function.Name == "submit_call" && json.Unmarshal(raw, &args) == nil {
+			args.origin = m.Call.Customer.Number
 			result = d.take(s, m.Call.ID, args)
 		}
 		writeJSON(w, 200, map[string]any{"results": []map[string]string{{"toolCallId": t.ID, "result": result}}})
@@ -283,6 +289,9 @@ func (s *Server) centralRoutes() {
 				}
 				s.Eng.Read(func(st *cad.State) {
 					u := st.Units[id]
+					if u != nil && u.Status != cad.OutOfService && u.Emergency == "" {
+						messages = d.welfare(s, messages, id, sender, name, u.Checked, u.StatusAt)
+					}
 					if u == nil || u.Status != cad.Dispatched {
 						return
 					}
@@ -317,7 +326,8 @@ func (s *Server) centralRoutes() {
 
 type centralCall struct {
 	Address, Name, Callback, Summary, Kind string
-	Confirmed, Safe                        bool
+	origin                                 string
+	CallbackRequested, Confirmed, Safe     bool
 }
 
 func centralNotice(s *Server, subject string) {
@@ -335,10 +345,10 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 	urgent := !x.Safe || x.Kind == "emergency" || dangerWords.MatchString(x.Summary)
 	if d.config.Mode != "live" {
 		d.lastPreview = "Phone intake received in simulation. No incident created."
-		return "Simulation only. No dispatch. Transfer to staff."
+		return "Simulation only. No dispatch. Explain the limitation clearly."
 	}
 	if len(x.Address) > 240 || len(x.Callback) > 40 || len(x.Summary) > 1800 || len(x.Name) > 120 || strings.TrimSpace(x.Summary) == "" {
-		return "Transfer to staff. No CAD confirmation."
+		return "Explain the limitation clearly. No CAD confirmation."
 	}
 	n := cad.NewIncident{Type: "OTHER", Priority: 3, Location: &ng911.Location{Address: x.Address}, Caller: &cad.Caller{Name: x.Name, Callback: x.Callback}, Narrative: "Central telephone intake · " + x.Summary}
 	allow := map[string]bool{}
@@ -381,6 +391,9 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 		}
 	}
 	number, unit, err := s.Eng.CentralIntake(id, n, allow, n.Type == "PATROL" && !n.LocVerified)
+	if number != "" && x.CallbackRequested {
+		d.callback(s, number, x)
+	}
 	if err == nil && unit != "" {
 		return "A security unit was assigned. Arrival and acknowledgment are not confirmed. Do not give an ETA."
 	}
@@ -400,9 +413,9 @@ func (d *centralDesk) take(s *Server, id string, x centralCall) string {
 		centralNotice(s, "Review phone call "+number)
 	}
 	if urgent {
-		return "Tell the caller to call 911 immediately for danger or medical emergencies. LAS is private security. Offer immediate staff transfer. Never claim public responders were sent."
+		return "Tell the caller to call 911 immediately for danger or medical emergencies. LAS is private security. Never claim public responders were sent."
 	}
-	return "Transfer to staff. No confirmed assignment."
+	return "Explain the limitation clearly. No confirmed assignment."
 }
 func (d *centralDesk) respond(s *Server, id, unit, code, place string) string {
 	prefix := centralSpell(unit) + ", Central. "

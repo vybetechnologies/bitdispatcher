@@ -148,6 +148,59 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(radio_words('Plate one two Alpha one nine zero one.'),'Plate one two Alpha one nine zero one.')
         self.assertEqual(parse_identity('Twelve Alpha nineteen oh one Central ten four'),('central ten four','12-A-1901'))
         self.assertEqual(parse_identity('Central 12 Alpha 19 02 ten four'),('central ten four','12-A-1902'))
+    async def test_status_commands(self):
+        from unittest.mock import AsyncMock
+        import time
+        from bridge import status_intent
+        for words in ('show me in service','Central, 10-8','Central show me 10-8','Central put me in service','Central ten eight','10-8'):
+            self.assertEqual(status_intent(words),'10-08')
+        for words in ('central not in service','do not show me in service','central ten eight ten seven','central show me in service tomorrow'):
+            self.assertIsNone(status_intent(words))
+        b=self.b
+        b.mode='live'
+        b.speak=AsyncMock()
+        calls=[]
+        def cad(path,payload):
+            calls.append(payload)
+            return dict(live=True,reply='In service.')
+        b.cad=cad
+        task=asyncio.create_task(b.radio())
+        def heard(words,sender='admin',direct=False,conflict=False):
+            return b.local_status(sender,direct,words,1,words,1,time.time(),conflict)
+        try:
+            self.assertFalse(heard('i am okay'))
+            b.welfare[('admin',False)]=time.time()
+            self.assertFalse(heard('i am not okay'))
+            self.assertTrue(heard('i am okay'))
+            async with asyncio.timeout(2):
+                while not b.status_pending:await asyncio.sleep(.01)
+            self.assertEqual(b.status_pending[('admin',False)][0],'10-99')
+            self.assertTrue(heard('cancel status'))
+            self.assertTrue(heard('ten eight'))
+            async with asyncio.timeout(2):
+                while not b.status_pending:await asyncio.sleep(.01)
+            self.assertFalse(calls)
+            self.assertFalse(heard('confirm status','other'))
+            self.assertFalse(heard('confirm status',direct=True))
+            self.assertTrue(heard('confirm status'))
+            self.assertFalse(heard('confirm status'))
+            async with asyncio.timeout(2):
+                while not calls:await asyncio.sleep(.01)
+            self.assertEqual(calls[0]['Code'],'10-08')
+            self.assertTrue(heard('central on scene',conflict=True))
+            async with asyncio.timeout(2):
+                while not b.status_pending:await asyncio.sleep(.01)
+            self.assertTrue(heard('cancel status'))
+            self.assertFalse(heard('confirm status'))
+            self.assertEqual(len(calls),1)
+            self.assertTrue(heard('central show me in service'))
+            async with asyncio.timeout(2):
+                while len(calls)<2:await asyncio.sleep(.01)
+            self.assertEqual(calls[1]['Code'],'10-08')
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
     def test_codes(self):
         for phrase,expect in [('Central, ten four','10-04'),('Central ten seventy seven','10-77'),
             ('Central, 10-91','10-91'),('Central, ten ninety two','10-92'),
@@ -267,7 +320,7 @@ class TestCentral(unittest.IsolatedAsyncioTestCase):
         b.mode='live'
         b.receive(dict(start,stream_id=9))
         self.assertIn(9,b.audio)
-        for sid,phrase,expected in [(10,'central my status','desk-status'),(11,'central on scene','unclear'),(12,'central ten two','10-02'),(13,'central officer down','unclear')]:
+        for sid,phrase,expected in [(10,'central my status','desk-status'),(11,'central on scene','status-offer-10-97'),(12,'central ten two','10-02'),(13,'central officer down','unclear')]:
             b.receive(dict(start,stream_id=sid))
             b.audio_packet(struct.pack('!BII',1,sid,1)+b'frame')
             b.receive(dict(command='on_transcription',stream_id=sid,sender='other',confidence=.99,text='Central on scene'))

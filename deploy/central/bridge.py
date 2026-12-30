@@ -32,6 +32,30 @@ PLAIN = {'en route':'10-77','enroute':'10-77','on scene':'10-97',
          'available':'10-08','repeat':'10-09','status check okay':'10-99',
          'requesting backup':'10-55','emergency':'10-57','officer down':'10-31',
          'request supervisor':'10-45','out of service':'10-07'}
+STATUS_ACTIONS={'10-08':'in service','10-07':'out of service','10-77':'en route',
+                '10-97':'on scene','10-04':'acknowledge','10-10':'meal break','10-99':'status check okay'}
+PLAIN.update({v:k for k,v in STATUS_ACTIONS.items()})
+PLAIN.update({'back in service':'10-08','in route':'10-77','arrived on scene':'10-97',
+              'acknowledged':'10-04','copy':'10-04','on location':'10-97','off duty':'10-07'})
+STATUS_PREFIXES=('show me','show me as','mark me','mark me as','put me','put me back','i am','i m')
+STATUS_PHRASES={phrase:code for phrase,code in PLAIN.items() if code in STATUS_ACTIONS}
+for phrase,value in SPOKEN.items():
+    if value in STATUS_ACTIONS:
+        for prefix in ('ten ','10 '):STATUS_PHRASES[prefix+phrase]=value
+        if phrase.isdigit():STATUS_PHRASES['10'+phrase]=value
+STATUS_PHRASES.update({'ten ate':'10-08','ten for':'10-04','ten oh eight':'10-08'})
+
+def status_intent(words):
+    text=' '.join(re.sub('[^a-z0-9 ]',' ',words.lower()).split())
+    body=text.removeprefix('central ').removesuffix(' central').removesuffix(' over').removesuffix(' please')
+    body=re.sub(r'^(?:hey |please |can you |could you |would you |go ahead and )+','',body)
+    body=re.sub(r' (?:now|please|thanks|for me)$','',body)
+    for prefix in sorted(STATUS_PREFIXES,key=len,reverse=True):
+        if body.startswith(prefix+' '):
+            body=body[len(prefix)+1:]
+            break
+    return STATUS_PHRASES.get(body) or {'heading to the call':'10-77','on my way':'10-77','just arrived':'10-97','here on scene':'10-97','ready for calls':'10-08','back available':'10-08','going off duty':'10-07'}.get(body)
+
 ALPHABET='alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'.split()
 def parse_identity(transcript):
     text=' '.join(re.sub(r'[^a-z0-9 ]',' ',transcript.lower()).split())
@@ -57,6 +81,10 @@ PREVIEW_GRAMMAR=['[unk]','central radio check','central my status','central unit
                  'central run person','central run plate','central close routine call',
                  'central add note','central confirm update','central confirm check']+[
                  'central '+p for p in PLAIN]+['central ten '+p for p in SPOKEN if not any(c.isdigit() for c in p)]
+
+PREVIEW_GRAMMAR.extend(['central confirm status','confirm status','central cancel status','cancel status'])
+PREVIEW_GRAMMAR.extend([prefix+phrase for phrase in STATUS_PHRASES if not any(c.isdigit() for c in phrase)
+                        for prefix in ('','show me ','central show me ','central mark me ','central put me ')])
 
 def dispatch_request(words,confidence):
     if not .90<=confidence<=1:return None
@@ -180,6 +208,8 @@ def command(transcript, confidence):
         return 'unclear'
     if text in ('10 2','10 02','ten 2','ten two','ten too','ten to','radio check'):
         return '10-02'
+    status=status_intent(text)
+    if status:return status
     if text in PLAIN:
         return PLAIN[text]
     if re.fullmatch(r'10\d{2,4}',text):
@@ -257,6 +287,9 @@ class Bridge:
         self.text_seen={}
         self.prompts={}
         self.confirmations={}
+        self.status_pending={}
+        self.welfare={}
+        self.conflicts=set()
         self.decoding=set()
         self.audio={}
         self.local_tasks=set()
@@ -311,6 +344,7 @@ class Bridge:
                 return ('records-confirm',{}) if .80<=confidence<=1 else ('retry-confirm',{})
             if re.search(r'\b(confirm|confirmed|confirmation|check|checked)\b',phrase) and not phrase.startswith(('run ','check ','radio ','status ')):
                 return 'retry-confirm',{}
+        if status_intent(words) or words.lower().strip().endswith(('confirm status','cancel status')):return None
         if self.mode!='live' or self.prompts.get(key,0)<=time.monotonic():
             self.prompts.pop(key,None)
             return None
@@ -398,9 +432,14 @@ class Bridge:
                 self.streams.pop(sid)
                 self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,'10-02',''))
                 return
-        if m.get('sender')!=sender:return
+        if m.get('sender')!=sender:
+            self.conflicts.add((sid,ts))
+            return
         if direct and self.mode=='shadow' and sender in ('admin','dylan.sebesta') and not check:return
         text=m.get('text','').strip()
+        if self.mode=='live' and (sid in self.audio or (sid,ts) in self.decoding):
+            if command(text,float(m.get('confidence',0))) in (None,'unclear') or 'confirm status' in text.lower() or 'cancel status' in text.lower():
+                return
         follow=self.followup(sender,direct,text,float(m.get('confidence',0)))
         if follow and follow[0].startswith('retry-') and (sid in self.audio or (sid,ts) in self.decoding):return
         self.streams.pop(sid)
@@ -440,9 +479,11 @@ class Bridge:
         frames.append((seq,packet[9:]))
 
     async def listen(self,sid,ts,frames):
-        # Local grammar recognition never authorizes a CAD mutation.
+        # A constrained transcript alone never authorizes a status change.
         record=None
+        cues={}
         raw=''
+        score=0
         original=self.streams.get(sid)
         try:
             from listen import recognize
@@ -450,12 +491,12 @@ class Bridge:
             if original and self.mode=='live':
                 # Decode the authenticated audio stream itself, never an unrelated
                 # transcript. A separate confirmation is required for each lookup.
-                raw,score=await asyncio.to_thread(recognize,packets)
+                raw,score=await asyncio.to_thread(recognize,packets,None,cues)
                 record=self.followup(original[0],original[2],raw,score)
                 if (not record and self.confirmations.get((original[0],original[2]),0)>time.monotonic()
                         and (not raw or re.match(r'^(?:central )?(?:confer|confirm|cancel|check)',raw))):
                     record=('retry-confirm',{})
-                if original[2] and not raw.startswith('central '):raw='central '+raw
+                if original[2] and not raw.startswith('central ') and not status_intent(raw):raw='central '+raw
                 if not record and raw.startswith('central ') and score>=.45:
                     draft=record_request(raw,1)
                     if draft and draft[0] in ('records-start','records-person','records-plate','records-help'):record=draft
@@ -473,6 +514,11 @@ class Bridge:
         if record and self.mode=='live' and not self.queue.full():
             self.streams.pop(sid,None)
             self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,record[1],'',sender,record[0],''))
+            return
+        if self.mode=='live' and (re.search(r'\b(?:help me|i need help|i m scared|not okay|i am scared|can t breathe)\b',raw) or (cues.get('strain') and raw.startswith('central ') and not status_intent(raw) and not any(x in raw for x in ('emergency','officer down','backup','ten ')))) and not self.queue.full():
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,'welfare-query',''))
+        if self.mode=='live' and self.local_status(sender,direct,raw,score,words,confidence,ts,(sid,ts) in self.conflicts):
+            self.streams.pop(sid,None)
             return
         phrase,claimed=parse_identity(words)
         code=command(phrase,confidence)
@@ -516,6 +562,41 @@ class Bridge:
         self.streams.pop(sid,None)
         self.queue.put_nowait((1,ts,uuid.uuid4().hex,'check-only',{},'',sender,code,''))
 
+    def local_status(self,sender,direct,raw,score,words,confidence,ts,conflict):
+        key=(sender,direct)
+        pending=self.status_pending.get(key)
+        body=raw.removeprefix('central ')
+        if body in ('confirm status','confirmed status','cancel status','cancelled status'):
+            if not pending or ts<pending[1] or ts-pending[1]>30:return False
+            if 'cancel' in body:
+                self.status_pending.pop(key,None)
+                code='status-cancelled'
+            elif words.removeprefix('central ')=='confirm status' and ((score>=.50 and confidence>=.92) or (score>=.85 and confidence>=.80)):
+                self.status_pending.pop(key,None)
+                code=pending[0]
+            else:code='status-retry'
+        else:
+            clear,claim=parse_identity(raw)
+            candidate=status_intent(clear)
+            if 0<=ts-self.welfare.get(key,0)<90 and body in ('i am okay','i m okay','i am good','i m good','all good','everything is okay','i am safe','i m safe'):
+                candidate='10-99'
+                conflict=True
+            if not candidate and re.fullmatch(r'(?:central )?(?:(?:show|mark|put) me and service|ten eat)',clear) and status_intent(words)=='10-08':
+                candidate='10-08'
+                conflict=True
+            if not candidate or claim or score<.40:return False
+            if self.confirmations.get(key,0)>time.monotonic() and not raw.startswith('central '):return False
+            agreed=status_intent(words)==candidate and confidence>=.65
+            addressed=raw.startswith('central ') or raw.endswith(' central')
+            self.status_pending.pop(key,None)
+            if addressed and agreed and score>=.88 and not conflict:
+                code=candidate
+            else:
+                code='status-offer-'+candidate
+        if not self.queue.full():
+            self.queue.put_nowait((1,ts,uuid.uuid4().hex,direct,{},'',sender,code,''))
+        return True
+
     def receipt(self,sid,ts):
         stream=self.streams.get(sid)
         if not stream or stream[1]!=ts or not stream[2] or self.mode!='shadow':return
@@ -549,6 +630,20 @@ class Bridge:
                         logging.warning('Simulation: private test sent to stream origin')
                     continue
                 prompt=(sender,direct)
+                if code=='welfare-query':
+                    await self.speak(sender,'Central. I hear you. Are you safe? Do you need immediate help?',direct)
+                    continue
+                if code.startswith('status-'):
+                    if self.mode!='live':continue
+                    if code.startswith('status-offer-'):
+                        candidate=code.removeprefix('status-offer-')
+                        await self.speak(sender,'Show you '+STATUS_ACTIONS[candidate]+'? Say confirm status or cancel status.',direct)
+                        self.status_pending[prompt]=(candidate,time.time())
+                    elif code=='status-cancelled':await self.speak(sender,'Status unchanged.',direct)
+                    else:await self.speak(sender,'Repeat confirm status or cancel status.',direct)
+                    continue
+                if code in STATUS_ACTIONS:self.status_pending.pop(prompt,None)
+                if code=='10-99':self.welfare.pop(prompt,None)
                 if code=='retry-confirm':
                     if self.mode=='live' and self.confirmations.get(prompt,0)>time.monotonic():
                         await self.speak(sender,'Check pending. Say confirm check, or cancel check.',direct)
@@ -595,6 +690,7 @@ class Bridge:
             await self.online.wait()
             now=time.monotonic()
             self.streams={k:v for k,v in self.streams.items() if time.time()-v[1]<50}
+            self.conflicts={(sid,ts) for sid,ts in self.conflicts if sid in self.streams and self.streams[sid][1]==ts}
             self.audio={k:v for k,v in self.audio.items() if k in self.streams and self.mode in ("shadow","live")}
             self.text_seen={k:v for k,v in self.text_seen.items() if now-v<600}
             self.sent={k:v for k,v in self.sent.items() if now-v<240}
@@ -606,12 +702,15 @@ class Bridge:
                     self.last.clear()
                     self.prompts.clear()
                     self.confirmations.clear()
+                    self.status_pending.clear()
+                    self.welfare.clear()
                     while not self.queue.empty():self.queue.get_nowait()
                 self.mode=result['mode']
                 for row in result['messages']:
                     if self.mode!='live' or row['id'] in self.sent:continue
                     await self.speak(row['to'],row['text'])
                     self.last[row['to']]=(time.monotonic(),row['text'])
+                    if row['id'].startswith('welfare-'):self.welfare[(row['to'],False)]=time.time()
                     self.sent[row['id']]=time.monotonic()
                     break
             except Exception as exc:

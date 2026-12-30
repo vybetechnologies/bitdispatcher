@@ -50,7 +50,7 @@ export default function Central() {
     if (
       Mode === 'live' &&
       !window.confirm(
-        'Enable live CAD writes and eligible automatic patrol dispatch? Confirm the transfer number, on-duty coverage and radio mappings have been tested.',
+        'Enable live CAD writes and eligible automatic patrol dispatch? Confirm the outage fallback, on-duty coverage and radio mappings have been tested.',
       )
     )
       return
@@ -115,7 +115,7 @@ export default function Central() {
               {desk.radioOnline ? 'Radio connected' : 'Radio offline'}
             </span>
             <span>
-              Transfer{' '}
+              Outage fallback{' '}
               {desk.fallback ? 'ending in ' + desk.fallback : 'not configured'}
             </span>
           </div>
@@ -304,6 +304,48 @@ export default function Central() {
           </details>
         </>
       )}
+    {desk && <Operations units={desk.patrolUnits || {}} />}
     </section>
   )
+}
+type Rule = { User:string; Every:number; Temporary:number; Until:string; Phone:string }
+const opsPath='/admin/central/operations'
+function Operations({units}:{units:Record<string,string>}) {
+ const [rules,setRules]=useState<Record<string,Rule>>({})
+ const [callbacks,list]=useState<string[]>([])
+ const [ready,enable]=useState(false)
+ const [loaded,done]=useState(false)
+ async function refresh(){
+ try{
+ const v=await api.get<{Rules:Record<string,Rule>;Callbacks:string[];Ready:boolean}>(opsPath)
+ setRules(v.Rules);list(v.Callbacks);enable(v.Ready);done(true)
+ }catch(e){toast.error(errText(e))}
+ }
+ useEffect(()=>{void refresh()},[])
+ async function call(Unit:string,Callback:string){
+ if(!confirm('Place a Central phone call for '+(Unit||Callback)+' now?'))return
+ try{await api.post(opsPath,{Unit,Callback});toast.success('Call submitted to Vapi');list(old=>old.filter(k=>k!==Callback))}
+ catch(e){toast.error(errText(e))}
+ }
+ return <div style={{display:'grid',gap:12}}>
+ <h3>Status checks and calls</h3>
+ <p>Enter minutes between radio checks. Zero disables a schedule. Temporary checks override regular checks until the local time shown. Central alerts management after 90 seconds without an update. Save before calling.</p>
+ {loaded && Object.entries(units).map(([unit,User])=>{
+ const r:Rule=rules[unit]?.User===User?rules[unit]:{User,Every:0,Temporary:0,Until:'',Phone:''}
+ const change=(v:Partial<Rule>)=>setRules({...rules,[unit]:{...r,...v}})
+ const date=new Date(r.Until)
+ return <fieldset key={unit} style={{display:'flex',flexWrap:'wrap',gap:12,alignItems:'center'}}>
+ <legend>{unit} · {User}</legend>
+ {(['Every','Temporary'] as const).map(k=><label key={k}>{k==='Every'?'Regular':'Temporary'} <input style={{width:84}} type="number" min="0" max="1440" value={r[k]} onChange={e=>change({[k]:Number(e.target.value)})}/></label>)}
+ <label>Until <input type="datetime-local" value={r.Until?new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,16):''} onChange={e=>change({Until:e.target.value?new Date(e.target.value).toISOString():''})}/></label>
+ <label>Verified duty phone <input type="tel" value={r.Phone} onChange={e=>change({Phone:e.target.value})}/></label>
+ <button disabled={!ready||!r.Phone} onClick={()=>call(unit,'')}>Call on duty</button>
+ </fieldset>})}
+ <div><button disabled={!loaded} onClick={async()=>{try{await api.put(opsPath,rules);toast.success('Schedules saved');await refresh()}catch(e){toast.error(errText(e))}}}>Save schedules and phones</button></div>
+ <h3>Requested callbacks</h3>
+ <div><button onClick={refresh}>Reload saved settings and requests</button></div>
+ {!ready && <p>Outbound calling unavailable</p>}
+ {callbacks.length===0 && <p>No pending callbacks</p>}
+ {callbacks.map(id=><button key={id} disabled={!ready} onClick={()=>call('',id)}>Return requested call · {id}</button>)}
+ </div>
 }

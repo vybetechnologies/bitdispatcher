@@ -11,7 +11,7 @@ def bind(lib, name, result, *args):
     fn.restype, fn.argtypes = result, args
     return fn
 
-def recognize(frames,grammar=None):
+def recognize(frames,grammar=None,cues=None):
     global _model
     with _lock:
         ptr, num, data = c.c_void_p, c.c_int, c.c_char_p
@@ -47,6 +47,12 @@ def recognize(frames,grammar=None):
             if bind(vosk,'vosk_recognizer_accept_waveform',num,ptr,data,num)(rec,bytes(samples),len(samples))<0:
                 return '',0
             result = json.loads(bind(vosk,'vosk_recognizer_final_result',data,ptr)(rec))
+            if cues is not None and len(samples)>=64000:
+                # 50 ms peak envelope and pace are cues for a question only.
+                audio=memoryview(samples).cast('h')
+                peaks=[max(map(abs,audio[i:i+800])) for i in range(0,len(audio),800)]
+                count=len(result.get('result',[]))
+                cues['strain']=count*32000/len(samples)>3.8 and sum(p>27000 for p in peaks)>=6 and min(peaks)<1200
             return result.get('text',''),min((w['conf'] for w in result.get('result',[])),default=0)
         finally:
             if rec:
