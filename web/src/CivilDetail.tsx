@@ -1,3 +1,4 @@
+import {MailingFields} from './MailingFields'
 import { useState, type FormEvent } from 'react'
 import { api, errText } from './api'
 import { money, photo, pointLabel, stamp, miles, type Entry, type Job, type Send } from './civil-data'
@@ -198,6 +199,7 @@ function People({ job }: { job: Job }) {
           Date of birth (optional)
           <input className="input" type="date" name="DOB" defaultValue={job.DOB} />
         </label>
+        <MailingFields/>
         <label>
           <input type="checkbox" required name="Purpose" value="Civil service of process" /> Civil service of process
           for {job.ID} · logged search

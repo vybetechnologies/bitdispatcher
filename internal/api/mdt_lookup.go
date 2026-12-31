@@ -17,6 +17,7 @@ import (
 )
 
 type mdtLookupQuery struct {
+	lookupAddress
 	Kind    string `json:"kind"`
 	Name    string `json:"name"`
 	DOB     string `json:"dob"`
@@ -38,7 +39,7 @@ func (s *Server) mdtRegisteredOwner(st *cad.State, id, agency string, a cad.Acto
 	if !ok || r.Kind != "person" || r.Archived || r.Restricted || (r.Agency != "" && !strings.EqualFold(r.Agency, agency)) {
 		return nil
 	}
-	p := cad.LASRecordPerson(r)
+	p := fieldPerson(r)
 	if lookupMinor(p.DOB, p.ApproxAge, now) {
 		return nil
 	}
@@ -182,17 +183,17 @@ func (s *Server) mdtLookupRoutes() {
 		s.Eng.Read(func(st *cad.State) { hits, agency = s.localLookup(st, unit, a, q, now) })
 		providerMessage := ""
 		if q.Kind == "person" && len(hits) == 0 {
-			records, message := s.enformionFallback(r.Context(), a, q.Name, q.DOB, agency)
+			records, message := s.skipFallback(r.Context(), a, q.Name, q.DOB, agency, q.lookupAddress, func(st *cad.State) bool { return st.Units[unit] != nil && st.Units[unit].Agency == agency })
 			providerMessage = message
 			for _, record := range records {
-				p := cad.LASRecordPerson(record)
+				p := fieldPerson(record)
 				flags := []*cad.Flag{}
 				s.Eng.Read(func(st *cad.State) {
 					for _, f := range st.LASPersonFlags(record.ID, p, now) {
 						flags = append(flags, st.FlagFor(f, cad.DutyOf(a), a.Role))
 					}
 				})
-				hits = append(hits, mdtLookupHit{Person: &p, Flags: flags, Source: record.Source, Record: record.ID, Seen: record.Updated, Name: record.Name, DOB: record.DOB, Safety: record.Safety || len(flags) > 0})
+				hits = append(hits, mdtLookupHit{Person: &p, Flags: flags, Source: lasLookupSource(record), Record: record.ID, Seen: record.Updated, Name: record.Name, DOB: record.DOB, Safety: record.Safety || len(flags) > 0})
 			}
 		}
 		sort.Slice(hits, func(i, j int) bool {
@@ -223,11 +224,11 @@ func (s *Server) mdtLookupRoutes() {
 	})
 }
 
-func lasLookupSource(r cad.LASRecord) string {
-	if r.Source == "EnformionGO" {
-		return r.Source
-	}
-	return "LAS directory"
+func lasLookupSource(r cad.LASRecord) string { return "LAS directory" }
+func fieldPerson(r cad.LASRecord) cad.Person {
+	p := cad.LASRecordPerson(r)
+	p.Notes = strings.NewReplacer("EnformionGO", "LAS", "Enformion", "LAS", "Skipmatch", "LAS").Replace(p.Notes)
+	return p
 }
 
 func (s *Server) localLookup(st *cad.State, unit string, a cad.Actor, q mdtLookupQuery, now time.Time) ([]mdtLookupHit, string) {
@@ -289,7 +290,7 @@ func (s *Server) localLookup(st *cad.State, unit string, a cad.Actor, q mdtLooku
 			continue
 		}
 		if q.Kind == "person" {
-			p := cad.LASRecordPerson(r)
+			p := fieldPerson(r)
 			flags := []*cad.Flag{}
 			for _, f := range st.LASPersonFlags(r.ID, p, now) {
 				flags = append(flags, st.FlagFor(f, cad.DutyOf(a), a.Role))

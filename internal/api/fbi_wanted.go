@@ -105,7 +105,7 @@ func (s *Server) fbiWantedRoutes() {
 		result, err := s.searchFBI(r.Context(), name, q.DOB)
 		if err != nil {
 			audit(0, false)
-			fail(w, 502, "FBI public notices are unavailable. Local records and Enformion searches are unaffected.")
+			fail(w, 502, "FBI public notices are unavailable. LAS records searches are unaffected.")
 			return
 		}
 		s.fbiMu.Lock()

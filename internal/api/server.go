@@ -66,6 +66,7 @@ type Server struct {
 	fbiHTTP        *http.Client
 	fbiCache       map[string]fbiSearchResult
 	offlineMu      sync.Mutex
+	skipTransport  http.RoundTripper
 	enformionMu    sync.Mutex   // serialize local-miss provider requests and ingestion
 	enformionHTTP  *http.Client // test override; production uses a bounded, no-redirect client
 	weather        weatherCache

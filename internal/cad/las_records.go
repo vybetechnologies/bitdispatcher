@@ -403,3 +403,10 @@ func (s *State) applyLASRecords(ev ledger.Event) error {
 	}
 	return nil
 }
+
+func (e *Engine) ImportSkipPerson(a Actor, r LASRecord) ([]LASRecord, int, error) {
+	if r.Source != "Skipmatch" || len(r.ExternalID) != 64 || r.Kind != "person" || r.Person == nil || r.ID != "" || r.Person.Safety || r.Safety || r.Person.SafetyNote != nil || len(r.FlagIDs)+len(r.Person.Warrants)+len(r.Person.Cautions) > 0 {
+		return nil, 0, fmt.Errorf("invalid contact import")
+	}
+	return e.saveLASRecords(a, []LASRecord{r}, true)
+}

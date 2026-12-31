@@ -216,6 +216,7 @@ func (s *Server) lasRecordRoutes() {
 	s.handle("POST /api/persons/records/search", auth.Dispatcher, func(w http.ResponseWriter, r *http.Request, se *auth.Session, a cad.Actor) {
 		var b struct {
 			Query string `json:"query"`
+			lookupAddress
 		}
 		if !readJSON(w, r, &b) {
 			return
@@ -260,9 +261,15 @@ func (s *Server) lasRecordRoutes() {
 					}
 				}
 			})
-			records, message := s.enformionFallback(r.Context(), a, b.Query, "", agency)
+			records, message := s.skipFallback(r.Context(), a, b.Query, "", agency, b.lookupAddress, func(st *cad.State) bool { return true })
 			items = append(items, records...)
 			providerMessage = message
+		}
+		for i, v := range items {
+			p := fieldPerson(v)
+			items[i].Person = &p
+			items[i].Source = "LAS directory"
+			items[i].ExternalID = ""
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].Updated.After(items[j].Updated) })
 		if len(items) > 25 {

@@ -1,3 +1,4 @@
+import {MailingFields} from '../MailingFields'
 import PersonProfile from './PersonProfile'
 import { RecordDetailsDisplay, recordDetailsAnnouncement } from '../records/RecordDetails'
 import type {RecordCaution} from '../records/RecordDetails'
@@ -48,9 +49,9 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
  useEffect(()=>()=>{request.current++},[])
  const changeKind=(next:'person'|'vehicle')=>{request.current++;setKind(next);setError('');setResult(null);setFbiQuery(null);onFbiCaution?.('')}
  const search=async(e:React.FormEvent)=>{
-  e.preventDefault();if(busy)return;const id=++request.current;setBusy(true);setError('');setResult(null)
+  e.preventDefault();if(busy)return;const address=Object.fromEntries([...new FormData(e.currentTarget as HTMLFormElement)].filter(([k,v])=>["street","city","region","zip"].includes(k)&&v));const id=++request.current;setBusy(true);setError('');setResult(null)
   onFbiCaution?.('');setFbiQuery(kind==='person'?{id,name,dob,purpose}:null)
-  try{const response=await api.post<Results>('/mdt/records/search',{kind,purpose,...(kind==='person'?{name,dob}:{plate,state,vin})});if(request.current===id){setResult(response);onCaution?.(personCautionAnnouncement(response))}}
+  try{const response=await api.post<Results>('/mdt/records/search',{kind,purpose,...(kind==='person'?{name,dob,...address}:{plate,state,vin})});if(request.current===id){setResult(response);onCaution?.(personCautionAnnouncement(response))}}
   catch(e){if(request.current===id)setError(errText(e))}
   finally{if(request.current===id)setBusy(false)}
  }
@@ -60,14 +61,14 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
     <button role="tab" aria-selected={kind==='person'} aria-controls="mdt-lookup-panel" id="mdt-person-tab" disabled={busy} onClick={()=>changeKind('person')} className={cx('btn min-h-11 flex-1 justify-center',kind==='person'&&'border-amber-500/60 bg-amber-500/15 text-amber-200')}><UserRound size={17} aria-hidden /> Persons</button>
     <button role="tab" aria-selected={kind==='vehicle'} aria-controls="mdt-lookup-panel" id="mdt-vehicle-tab" disabled={busy} onClick={()=>changeKind('vehicle')} className={cx('btn min-h-11 flex-1 justify-center',kind==='vehicle'&&'border-amber-500/60 bg-amber-500/15 text-amber-200')}><Car size={17} aria-hidden /> Vehicles</button>
    </div>
-   <p className="text-xs leading-relaxed text-slate-400">LAS records are searched first, then EnformionGO on a person-search miss. New provider matches are saved locally. Searches are logged. These are possible record matches, not identity verification, warrant checks, or DMV/NCIC returns.</p>
+   <p className="text-xs leading-relaxed text-slate-400">Lakes Area Security records. Add a complete mailing address to expand a full-name search if no record is found. Searches are logged. These are possible record matches, not identity verification, warrant checks, or DMV/NCIC returns.</p>
    <div id="mdt-lookup-panel" role="tabpanel" aria-labelledby={kind==='person'?'mdt-person-tab':'mdt-vehicle-tab'}>
     <form onSubmit={search} className="space-y-3">
      <fieldset disabled={busy} className="space-y-3">
       {kind==='person'?<div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
        <label className="label">Name or alias<input className="input h-11" autoFocus autoComplete="off" value={name} maxLength={100} onChange={e=>{setName(e.target.value);setResult(null)}} placeholder="Last, first or partial name" required minLength={2} /></label>
        <label className="label">Date of birth (optional)<input className="input h-11" type="date" value={dob} onChange={e=>{setDob(e.target.value);setResult(null)}} /></label>
-      </div>:<>
+      <MailingFields/></div>:<>
        <div className="grid grid-cols-[2fr_1fr] gap-3">
         <label className="label">Plate<input className="input h-11 font-mono uppercase" autoFocus autoComplete="off" value={plate} maxLength={20} onChange={e=>{setPlate(e.target.value.toUpperCase());setResult(null)}} placeholder="Full or partial plate" /></label>
         <label className="label">State (optional)<input className="input h-11 font-mono uppercase" autoComplete="off" value={state} maxLength={2} onChange={e=>{setState(e.target.value.toUpperCase());setResult(null)}} placeholder="ND" /></label>
@@ -99,7 +100,7 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
      </fieldset>
     </form>
    </div>
-   {busy&&<p role="status" className="text-sm text-slate-300">Searching LAS records, then EnformionGO if needed…</p>}
+   {busy&&<p role="status" className="text-sm text-slate-300">Searching Lakes Area Security records…</p>}
    {fbiQuery&&<FbiWanted query={fbiQuery} onCaution={text=>{if(request.current===fbiQuery.id)onFbiCaution?.(text)}}/>}
    {error&&<p role="alert" className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</p>}
    {result&&<section aria-label="Search results" className="space-y-3">
@@ -118,7 +119,7 @@ export default function RecordSearch({onClose,onCaution,onFbiCaution}:{onClose:(
      {hit.flags?.map(f=><div key={f.id} role="alert" className="mt-2 rounded border border-rose-700 bg-rose-950/40 p-2 text-sm text-rose-100"><b>Officer safety · {f.title}</b><p>{f.warning}</p><p>{f.instruction}</p><span className="font-mono text-xs">{f.id}</span></div>)}
      {!!hit.incidents?.length&&<p className="mt-2 text-xs text-amber-200">Connected incidents: {hit.incidents.map(r=>`${r.incident} (${r.role})`).join(' · ')}</p>}
      {hit.safetyConcern&&<p className="mt-2 flex items-center gap-2 rounded border border-amber-700 bg-amber-950/40 p-2 text-sm text-amber-200"><ShieldAlert size={16} aria-hidden />Recorded safety concern. Confirm current details with dispatch.</p>}
-     <p className="mt-2 text-xs text-slate-500">{hit.source || 'LAS incident'} <span className="font-mono text-slate-300">{hit.incident || hit.record}</span> · recorded {new Date(hit.seen).toLocaleDateString()}</p>
+     <p className="mt-2 text-xs text-slate-500">Lakes Area Security <span className="font-mono text-slate-300">{hit.incident || hit.record}</span> · recorded {new Date(hit.seen).toLocaleDateString()}</p>
     </article>)}
    </section>}
   </div>}

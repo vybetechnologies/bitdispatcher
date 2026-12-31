@@ -126,7 +126,7 @@ describe('Windows MDT durable offline work',()=>{
   const result=await(await desktop.desktopRequest('POST','/mdt/records/search',{kind:'person',name:'Test Alias'})).json()
   expect(result.items).toHaveLength(1);expect(result.items[0].person.ssn).toBe('999-12-3456')
   expect(result.items[0].flags[0].id).toBe('F1')
-  expect(result.providerMessage).toContain('Enformion searches require a connection')
+  expect(result.providerMessage).toContain('Additional searches require a connection')
  })
  it('keeps a report draft and its fields available before a server number exists',async()=>{
   storageFixture();vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new TypeError('offline')))

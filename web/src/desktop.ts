@@ -189,7 +189,7 @@ async function offlineLookup(body:Record<string,unknown>){
   if(body.kind==='person'){const p=r.person as {aliases?:string[]}|undefined;return !!p&&words.every(word=>[r.name,...p.aliases||[]].join(' ').toUpperCase().includes(word))&&(!body.dob||r.dob===body.dob)}
   return !r.person&&(!body.plate||normal(r.plate).includes(normal(body.plate)))&&(!body.vin||normal(r.vin).includes(normal(body.vin)))&&(!body.state||normal(r.state)===normal(body.state))
  })
- return reply({kind:body.kind,items:items.slice(0,50),more:items.length>50,source:'Downloaded LAS records',searchedAt:new Date().toISOString(),providerMessage:'Offline local records as of '+snapshot.data.at+'. Enformion searches require a connection.'})
+ return reply({kind:body.kind,items:items.slice(0,50),more:items.length>50,source:'Downloaded LAS records',searchedAt:new Date().toISOString(),providerMessage:'Offline local records as of '+snapshot.data.at+'. Additional searches require a connection.'})
 }
 export async function desktopRequest(method:string,path:string,body?:unknown):Promise<Response>{
  if(!isWindowsMdt())return network(method,path,body)

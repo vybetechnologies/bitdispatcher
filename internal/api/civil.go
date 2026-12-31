@@ -178,7 +178,10 @@ func (s *Server) checkCivilTimers() {
 }
 
 func (s *Server) civilSearch(w http.ResponseWriter, r *http.Request, se *auth.Session, a cad.Actor) {
-	var b struct{ Name, DOB, Purpose string }
+	var b struct {
+		Name, DOB, Purpose string
+		lookupAddress
+	}
 	if !readJSON(w, r, &b) {
 		return
 	}
@@ -186,7 +189,7 @@ func (s *Server) civilSearch(w http.ResponseWriter, r *http.Request, se *auth.Se
 		fail(w, 400, "enter a name and confirm civil service purpose")
 		return
 	}
-	hits, message, err := s.civilPeople(r, a, se.Username, r.PathValue("id"), b.Name, b.DOB, b.Purpose)
+	hits, message, err := s.civilPeople(r, a, se.Username, r.PathValue("id"), b.Name, b.DOB, b.Purpose, b.lookupAddress)
 	if err != "" {
 		fail(w, 403, err)
 		return
@@ -194,7 +197,8 @@ func (s *Server) civilSearch(w http.ResponseWriter, r *http.Request, se *auth.Se
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"items": hits, "message": message})
 }
-func (s *Server) civilPeople(r *http.Request, a cad.Actor, user, id, name, dob, purpose string) ([]map[string]any, string, string) {
+func (s *Server) civilPeople(r *http.Request, a cad.Actor, user, id, name, dob, purpose string, addresses ...lookupAddress) ([]map[string]any, string, string) {
+	only := ""
 	q := lookupName(name)
 	if len([]rune(strings.ReplaceAll(q, " ", ""))) < 3 || len(q) > 120 || purpose != "Civil service of process" {
 		return nil, "", "enter a name and confirm civil service purpose"
@@ -212,6 +216,9 @@ func (s *Server) civilPeople(r *http.Request, a cad.Actor, user, id, name, dob, 
 			return
 		}
 		for _, rec := range st.LASRecords {
+			if only != "" && rec.ID != only {
+				continue
+			}
 			if rec.Kind != "person" || !eligible(rec) || dob != "" && dob != rec.DOB {
 				continue
 			}
@@ -285,11 +292,14 @@ func (s *Server) civilPeople(r *http.Request, a cad.Actor, user, id, name, dob, 
 		return nil, "", "Cannot log search"
 	}
 	message := ""
-	if len(hits) == 0 && !enformionConfigured() {
-		message = "No eligible local matches. Enformion is not configured."
-	}
-	if len(hits) == 0 && enformionConfigured() {
-		_, message = s.enformionFallback(r.Context(), a, name, dob, agency)
+	if len(hits) == 0 && len(addresses) > 0 {
+		saved, msg := s.skipFallback(r.Context(), a, name, dob, agency, addresses[0], func(st *cad.State) bool { return st.Civil.Jobs[id].ActiveFor(user) })
+		message = msg
+		if len(saved) > 0 {
+			dob = ""
+			q = lookupName(saved[0].Name)
+			only = saved[0].ID
+		}
 		s.Eng.Read(lookup)
 		if !allowed {
 			return nil, "", "job no longer assigned"
