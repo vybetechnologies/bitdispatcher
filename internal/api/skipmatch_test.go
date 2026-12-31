@@ -10,7 +10,7 @@ import (
 )
 
 func TestSkipmatchCreateAndReuse(t *testing.T) {
-	_, s, _ := newServer(t)
+	ts, s, pw := newServer(t)
 	s.LAS = true
 	t.Setenv("LAS_SKIPMATCH_KEY", "test")
 	actor := cad.Actor{User: "officer", Role: "field"}
@@ -56,6 +56,18 @@ func TestSkipmatchCreateAndReuse(t *testing.T) {
 	search(address, false)
 	if calls != 0 {
 		t.Fatal("ineligible search")
+	}
+	s.mdtLookupRoutes()
+	s.Eng.SaveUnit(cad.SystemActor, cad.UnitDef{ID: "SEC1", Type: "patrol", Agency: "LAS"})
+	s.Auth.SetMDTUnit("admin", "SEC1")
+	admin := login(t, ts, "admin", pw["admin"])
+	q := map[string]any{"kind": "person", "name": "Alex Sample", "purpose": "patrol", "street": address.Street, "city": address.City, "region": address.Region, "zip": address.ZIP}
+	for i := 0; i < 2; i++ {
+		code, body := admin.do("POST", "/api/mdt/records/search", q, true)
+		if code != 200 || !strings.Contains(string(body), "2025550123") || strings.Contains(strings.ToLower(string(body)), "skipmatch") || calls != 5 {
+			t.Fatalf("MDT search %d status %d calls %d %s", i, code, calls, body)
+		}
+		q["street"] = "Another address"
 	}
 	rows := search(address, true)
 	if len(rows) != 1 || len(rows[0].Person.Phones) != 1 || rows[0].DOB != "" || rows[0].ID == "" || lasLookupSource(rows[0]) != "LAS directory" {
